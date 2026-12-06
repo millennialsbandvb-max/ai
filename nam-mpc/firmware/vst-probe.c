@@ -38,7 +38,7 @@ static void attr(const char *s) {
         else if (c == '>') fputs("&gt;", stdout);
         else if (c == '"') fputs("&quot;", stdout);
         else if (c == '\'') fputs("&apos;", stdout);
-        else if (c >= 32 && c < 127) putchar(c);
+        else if ((c >= 32 && c < 127) || c >= 128) putchar(c);   /* (UTF-8 passes: "Schéma Light") */
     }
 }
 

@@ -79,13 +79,16 @@ inject() {
     local e f
     for e in "$EXTRA"/entries/*.xml; do   # every entry must point at a plugin we're adding
       f=$(sed -n 's/.* file="\([^"]*\)".*/\1/p' "$e")
-      case "$f" in /usr/lib/nam-mpc/plugins/*) [ -f "$EXTRA/plugins/$(basename "$f")" ] || die "$e: no $(basename "$f") in $EXTRA/plugins" ;;
+      case "$f" in /usr/lib/nam-mpc/plugins/*) [ -f "$EXTRA/plugins/$(basename "$f")" ] ||
+                     grep -q "^$(basename "$f") " "$EXTRA/plugin-links.txt" 2>/dev/null || die "$e: no $(basename "$f") in $EXTRA/plugins" ;;
                    *) die "$e: file= must be under /usr/lib/nam-mpc/plugins/ (is $f)" ;; esac
     done
     echo "extra plugins: $(cd "$EXTRA/plugins" && ls | tr '\n' ' ')"
   fi
   echo "free space: $free bytes, NAM MPC needs about $need"
-  [ "$free" -gt $((need * 2)) ] || die "not enough free space in the root filesystem"
+  # (keep 24 MB free after adding everything: it used to be "twice what we add", our own margin, which Schéma Light's
+  # 14 MB no longer fitted)
+  [ "$free" -gt $((need + 25165824)) ] || die "not enough free space in the root filesystem"
   exists /usr/lib/nam-mpc && die "this image already has NAM MPC"
 
   echo "== adding NAM MPC"
@@ -107,6 +110,13 @@ inject() {
       for f in "$EXTRA"/entries/*.xml; do put "$f" "/usr/lib/nam-mpc/entries/$(basename "$f")" 0100644; done
       (cd "$EXTRA/skins" && find . -mindepth 1 -type d | sort) | while read -r d; do mkd "/usr/share/Akai/Content/Synths/${d#./}"; done
       (cd "$EXTRA/skins" && find . -type f | sort) | while read -r rel; do put "$EXTRA/skins/${rel#./}" "/usr/share/Akai/Content/Synths/${rel#./}" 0100644; done
+      if [ -f "$EXTRA/plugin-links.txt" ]; then   # <name>.so <target>: a plugin that lives elsewhere (Schéma Light in /data)
+        while read -r f d; do [ -n "$f" ] && echo "symlink \"/usr/lib/nam-mpc/plugins/$f\" \"$d\""; done < "$EXTRA/plugin-links.txt"
+      fi
+      if [ -d "$EXTRA/payload" ]; then   # compressed packages nam-mpc-boot.sh unpacks into /data
+        mkd /usr/lib/nam-mpc/payload
+        for f in "$EXTRA"/payload/*; do put "$f" "/usr/lib/nam-mpc/payload/$(basename "$f")" 0100644; done
+      fi
       if [ -d "$EXTRA/bin" ]; then
         mkd /usr/lib/nam-mpc/bin
         for f in "$EXTRA"/bin/*; do put "$f" "/usr/lib/nam-mpc/bin/$(basename "$f")" 0100755; done
@@ -155,6 +165,16 @@ inject() {
       dbg "dump \"/usr/share/Akai/Content/Synths/${rel#./}\" $tmp/x" >/dev/null
       cmp -s "$tmp/x" "$EXTRA/skins/${rel#./}" || die "page file ${rel#./} read back differs"
     done < <(cd "$EXTRA/skins" && find . -type f)
+    for f in "$EXTRA"/payload/*; do   # packages, if any
+      [ -f "$f" ] || continue
+      dbg "dump \"/usr/lib/nam-mpc/payload/$(basename "$f")\" $tmp/x" >/dev/null; cmp -s "$tmp/x" "$f" || die "$f read back differs"
+    done
+    if [ -f "$EXTRA/plugin-links.txt" ]; then
+      while read -r f d; do
+        [ -n "$f" ] || continue
+        grep -qF "Fast link dest: \"$d\"" <<<"$(dbg "stat \"/usr/lib/nam-mpc/plugins/$f\"")" || die "link $f missing"
+      done < "$EXTRA/plugin-links.txt"
+    fi
     for f in "$EXTRA"/bin/* "$EXTRA"/services/*.service; do   # tools and services, if any
       [ -f "$f" ] || continue
       case "$f" in *.service) d=/etc/systemd/system ;; *) d=/usr/lib/nam-mpc/bin ;; esac

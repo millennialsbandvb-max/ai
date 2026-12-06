@@ -19,6 +19,19 @@ while :; do
     sleep 1
 done
 
+# Packages (payload/<name>.tar.zst, too big for the system partition as they are, e.g. Schéma Light): unpacked into
+# /data/other-things/<name> when that doesn't hold this exact package yet (its SHA-256 in .payload); unpacked beside it
+# first and swapped in, so a failed unpack leaves the old copy. Before the entries, so a link to it resolves.
+for p in "$DIR"/payload/*.tar.zst; do
+    [ -f "$p" ] || continue
+    name=$(basename "$p" .tar.zst); dest=/data/other-things/$name; sum=$(cat "$p.sha256" 2>/dev/null)
+    if [ -n "$sum" ] && [ "$(cat "$dest/.payload" 2>/dev/null)" = "$sum" ]; then echo "package $name: current"; continue; fi
+    mkdir -p /data/other-things && rm -rf "$dest.new" && mkdir "$dest.new" &&
+    zstd -dc "$p" | tar -x -C "$dest.new" && echo "$sum" > "$dest.new/.payload" &&
+    rm -rf "$dest.old" && { [ ! -e "$dest" ] || mv "$dest" "$dest.old"; } && mv "$dest.new" "$dest" && rm -rf "$dest.old" &&
+    echo "package $name: unpacked into $dest" || { echo "package $name: unpack failed"; rm -rf "$dest.new"; }
+done
+
 file_of() { sed -n 's/.* file="\([^"]*\)".*/\1/p' "$1"; }
 entry_of() {   # the whole <PLUGIN .../> element listing file $1 (JUCE may wrap one over several lines), on one line
     awk -v ours="file=\"$1\"" '/<PLUGIN([ \t]|$)/ { e = "" ; on = 1 } on { e = e " " $0 } on && /\/>/ { on = 0; if (index(e, ours)) print e }' "$SETTINGS"
