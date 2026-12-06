@@ -59,6 +59,9 @@ nam_entry = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", 
 made.append(package(nam_entry, nam_so, nam_page))
 for x in sorted(os.listdir(os.path.join(extra, "entries"))):
     so = os.path.join(extra, "plugins", x[:-4] + ".so")
+    if not os.path.isfile(so):   # (a linked plugin, e.g. Schéma Light: its author publishes its own card version)
+        print("card: skipping %s (no plugin file in the bundle)" % x[:-4])
+        continue
     entry = open(os.path.join(extra, "entries", x)).read()
     page = os.path.join(extra, "skins", "%s - VST - %s" % (clean(ET.fromstring(entry).attrib["manufacturer"]),
                                                           clean(ET.fromstring(entry).attrib["name"])))
