@@ -83,6 +83,10 @@ struct TrackLive
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f };
     std::atomic<float> sendGain[8] {};        // 0 when the send is empty or muted
     std::atomic<bool> sendPre[8] {};
+    // MainStage patch strips: key range and transposition, and whether the
+    // strip's patch is the one being played.
+    std::atomic<int> lowKey { 0 }, highKey { 127 }, transpose { 0 };
+    std::atomic<bool> perfActive { false };
 };
 
 //==============================================================================
@@ -188,6 +192,10 @@ struct Track
     int videoDisplay = 0;
     float videoOpacity = 1.0f;
 
+    // MainStage patch channel strips: the keys this strip plays (a split or a
+    // layer) and how far it shifts them.
+    int lowKey = 0, highKey = 127, transpose = 0;
+
     // Audio, instrument and aux tracks have a channel strip; DMX and video tracks do not.
     bool hasChannelStrip() const { return type == Type::audio || type == Type::instrument || type == Type::aux; }
     static bool regionFits (Type t, Region::Kind k)
@@ -209,6 +217,63 @@ struct Marker
 {
     double beat = 0.0;
     juce::String name;
+};
+
+//==============================================================================
+// MainStage mode: a concert of sets and patches, and the screen controls.
+struct ControlTarget
+{
+    enum class Kind { none, stripVolume, stripPan, pluginParameter, masterVolume, dmxChannel,
+                      playStop, nextPatch, previousPatch };
+    Kind kind = Kind::none;
+    int strip = 0;        // index of the channel strip in the patch
+    int slot = -1;        // pluginParameter: -1 = instrument, 0.. = audio effect slot
+    int parameter = 0;    // pluginParameter: parameter index; dmxChannel: channel 1..512
+    juce::String describe() const;
+};
+
+struct ScreenControl
+{
+    enum class Kind { knob, fader, button, keyboard };
+    juce::String id;
+    Kind kind = Kind::knob;
+    juce::String label;
+    juce::Rectangle<float> bounds;   // in the workspace, 0..1 of its width and height
+    int midiCC = -1;                 // hardware assignment (-1 = none)
+    int midiChannel = 0;             // 0 = any
+    float value = 0.0f;              // 0..1
+    ControlTarget target;            // default mapping, used by patches that do not map it
+};
+
+struct Patch
+{
+    juce::String id, name;
+    std::vector<juce::String> strips;          // ids of channel strips in Project::patchStrips
+    std::map<juce::String, ControlTarget> mappings;   // screen control id -> target, for this patch
+    int playbackMarker = -1;                   // jump the timeline to this marker on selection (-1 = no)
+    bool startPlayback = false;                // and start playing
+    bool stopPlayback = false;                 // or stop it
+    double tempo = 0.0;                        // set the tempo (0 = leave it)
+    int programChange = -1;                    // MIDI program change that selects it (-1 = by position)
+};
+
+struct PatchSet
+{
+    juce::String id, name;
+    std::vector<Patch> patches;
+};
+
+struct Concert
+{
+    std::vector<PatchSet> sets;
+    std::vector<ScreenControl> controls;
+    juce::String activePatchId;
+    juce::String releasingPatchId;   // the patch before: it keeps sounding until its notes are let go
+
+    Patch* findPatch (const juce::String& id);
+    std::vector<Patch*> allPatches();          // in concert order
+    void addDefaultControls();
+    bool isEmpty() const { return sets.empty(); }
 };
 
 //==============================================================================
@@ -249,6 +314,14 @@ public:
 
     std::vector<std::unique_ptr<Track>> tracks;
     std::vector<std::unique_ptr<Track>> auxes;   // Aux channel strips, in the order they were made
+    std::vector<std::unique_ptr<Track>> patchStrips;   // MainStage patch channel strips (not in the tracks area)
+    Concert concert;
+
+    // MainStage: makes a patch (with one software instrument strip) in a set, and its strips.
+    Patch& addPatch (PatchSet& set, const juce::String& name);
+    Track& addPatchStrip (Patch& patch, Track::Type type);
+    void removePatchStrip (Patch& patch, const juce::String& stripId);
+    void removePatch (const juce::String& patchId);
 
     // Folder the project lives in ("<folder>/<name>.thinkin").
     juce::File projectFile;
@@ -265,7 +338,7 @@ public:
     // ---- tracks and regions
     Track& addTrack (Track::Type type, const juce::String& name = {});
     void removeTrack (const juce::String& trackId);
-    Track* findTrack (const juce::String& trackId);       // tracks and auxes
+    Track* findTrack (const juce::String& trackId);       // tracks, auxes and patch strips
     // Aux channel strips. Picking a bus in a send or output makes one, as in Logic.
     Track& addAux (int bus);
     Track* findAuxForBus (int bus);
@@ -297,6 +370,7 @@ public:
     void changed (bool structure = true);
     bool isDirty() const { return dirty; }
     void setClean() { dirty = false; }
+    void markDirty() { dirty = true; }
 
     void addListener (Listener* l)    { listeners.add (l); }
     void removeListener (Listener* l) { listeners.remove (l); }

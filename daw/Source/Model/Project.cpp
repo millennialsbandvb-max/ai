@@ -3,6 +3,9 @@
 namespace thinkin
 {
 
+juce::var concertToVar (const Concert&);
+Concert concertFromVar (const juce::var&);
+
 juce::String PluginSlot::displayName() const
 {
     if (processor == nullptr)
@@ -21,6 +24,9 @@ void Track::pushToLive()
     live->solo.store (solo);
     live->armed.store (armed);
     live->monitor.store (monitor);
+    live->lowKey.store (lowKey);
+    live->highKey.store (highKey);
+    live->transpose.store (transpose);
     for (int i = 0; i < numSends; ++i)
     {
         const auto& snd = sends[i];
@@ -227,7 +233,7 @@ juce::Colour Project::defaultColourFor (Track::Type type, int index)
     static const juce::uint32 inst[]  = { 0xff4fbf5a, 0xff76c043, 0xff3fae7c, 0xff9bc23a };
     static const juce::uint32 dmx[]   = { 0xffd9a23f, 0xffe08a3a, 0xffc9b23a, 0xffe0703f };
     static const juce::uint32 video[] = { 0xffa05fd6, 0xff8a5fe0, 0xffb85fc8, 0xff7d6be0 };
-    auto& table = type == Track::Type::audio ? audio : type == Track::Type::dmx ? dmx : type == Track::Type::video ? video : inst;
+    const juce::uint32* table = type == Track::Type::audio ? audio : type == Track::Type::dmx ? dmx : type == Track::Type::video ? video : inst;
     return juce::Colour (table[index % 4]);
 }
 
@@ -273,6 +279,9 @@ Track* Project::findTrack (const juce::String& trackId)
     for (auto& a : auxes)
         if (a->id == trackId)
             return a.get();
+    for (auto& p : patchStrips)
+        if (p->id == trackId)
+            return p.get();
     return nullptr;
 }
 
@@ -332,6 +341,9 @@ bool Project::isBusUsed (int bus) const
     for (auto& a : auxes)
         if (a->inputBus != bus && feeds (*a))
             return true;
+    for (auto& p : patchStrips)
+        if (feeds (*p))
+            return true;
     return false;
 }
 
@@ -385,6 +397,8 @@ void Project::clear()
 {
     tracks.clear();
     auxes.clear();
+    patchStrips.clear();
+    concert = {};
     removedTracks.clear();
     markers.clear();
     name = "Untitled";
@@ -422,6 +436,8 @@ std::vector<OutputRoute> Project::usedOutputs() const
         add (t->output);
     for (auto& a : auxes)
         add (a->output);
+    for (auto& p : patchStrips)
+        add (p->output);
     add (clickOutput);
     std::sort (used.begin(), used.end(), [] (const OutputRoute& a, const OutputRoute& b)
     {
@@ -439,6 +455,8 @@ void Project::changed (bool structure)
         t->pushToLive();
     for (auto& a : auxes)
         a->pushToLive();
+    for (auto& p : patchStrips)
+        p->pushToLive();
     for (auto& [label, strip] : outputStrips)
         strip.pushToLive();
     listeners.call ([structure] (Listener& l) { l.projectChanged (structure); });
@@ -522,6 +540,13 @@ static void readTrackFields (Track& t, const juce::var& tv, const juce::File& ba
             t.regions.push_back (regionFromVar (rv, base));
 }
 
+static void readPerformFields (Track& t, const juce::var& tv)
+{
+    t.lowKey = tv.hasProperty ("lowKey") ? juce::jlimit (0, 127, (int) tv["lowKey"]) : 0;
+    t.highKey = tv.hasProperty ("highKey") ? juce::jlimit (0, 127, (int) tv["highKey"]) : 127;
+    t.transpose = juce::jlimit (-48, 48, (int) tv["transpose"]);
+}
+
 void Project::restore (const juce::var& state)
 {
     // Keep the existing track objects (and so their plugins) where the id matches.
@@ -530,8 +555,11 @@ void Project::restore (const juce::var& state)
         pool[t->id] = std::move (t);
     for (auto& a : auxes)
         pool[a->id] = std::move (a);
+    for (auto& p : patchStrips)
+        pool[p->id] = std::move (p);
     tracks.clear();
     auxes.clear();
+    patchStrips.clear();
     for (auto& [id, t] : removedTracks)
         if (pool.find (id) == pool.end())
             pool[id] = std::move (t);
@@ -571,6 +599,18 @@ void Project::restore (const juce::var& state)
             a->type = Track::Type::aux;
             auxes.push_back (std::move (a));
         }
+    if (auto* arr = state["patchStrips"].getArray())
+        for (auto& pv : *arr)
+        {
+            auto p = take (pv["id"].toString());
+            readTrackFields (*p, pv, base, 0);
+            readPerformFields (*p, pv);
+            const bool needsInstrument = p->type == Track::Type::instrument && p->processors->instrument.isEmpty();
+            patchStrips.push_back (std::move (p));
+            if (needsInstrument && onTrackCreated)
+                onTrackCreated (*patchStrips.back());
+        }
+    concert = concertFromVar (state["concert"]);
     for (auto& [id, t] : pool)
         removedTracks[id] = std::move (t);
 
@@ -789,6 +829,20 @@ juce::var Project::arrangementToVar (bool includePluginState) const
         auxArray.add (trackToVar (*a, base, includePluginState));
     root->setProperty ("tracks", trackArray);
     root->setProperty ("auxes", auxArray);
+    juce::Array<juce::var> stripArray;
+    for (auto& p : patchStrips)
+    {
+        auto v = trackToVar (*p, base, includePluginState);
+        if (auto* o = v.getDynamicObject())
+        {
+            o->setProperty ("lowKey", p->lowKey);
+            o->setProperty ("highKey", p->highKey);
+            o->setProperty ("transpose", p->transpose);
+        }
+        stripArray.add (v);
+    }
+    root->setProperty ("patchStrips", stripArray);
+    root->setProperty ("concert", concertToVar (concert));
     return juce::var (root);
 }
 
@@ -796,6 +850,7 @@ void Project::arrangementFromVar (const juce::var& v, const juce::File& base)
 {
     tracks.clear();
     auxes.clear();
+    patchStrips.clear();
     removedTracks.clear();
     auto read = [&] (const juce::var& tv, bool aux)
     {
@@ -815,6 +870,279 @@ void Project::arrangementFromVar (const juce::var& v, const juce::File& base)
     if (auto* arr = v["auxes"].getArray())
         for (auto& av : *arr)
             read (av, true);
+    if (auto* arr = v["patchStrips"].getArray())
+        for (auto& pv : *arr)
+        {
+            auto t = std::make_unique<Track>();
+            t->id = pv["id"].toString().isNotEmpty() ? pv["id"].toString() : newId();
+            readTrackFields (*t, pv, base, 0);
+            readPerformFields (*t, pv);
+            t->armed = false;
+            t->pluginStateToLoad = pv["plugins"];
+            t->pushToLive();
+            patchStrips.push_back (std::move (t));
+        }
+    concert = concertFromVar (v["concert"]);
+}
+
+//==============================================================================
+// MainStage
+juce::String ControlTarget::describe() const
+{
+    switch (kind)
+    {
+        case Kind::none:            return "Unmapped";
+        case Kind::stripVolume:     return "Strip " + juce::String (strip + 1) + " Volume";
+        case Kind::stripPan:        return "Strip " + juce::String (strip + 1) + " Pan";
+        case Kind::pluginParameter: return "Strip " + juce::String (strip + 1) + (slot < 0 ? " Instrument" : " Slot " + juce::String (slot + 1))
+                                         + " Param " + juce::String (parameter + 1);
+        case Kind::masterVolume:    return "Master Volume";
+        case Kind::dmxChannel:      return "DMX Channel " + juce::String (parameter);
+        case Kind::playStop:        return "Play/Stop";
+        case Kind::nextPatch:       return "Next Patch";
+        case Kind::previousPatch:   return "Previous Patch";
+    }
+    return {};
+}
+
+Patch* Concert::findPatch (const juce::String& patchId)
+{
+    for (auto& set : sets)
+        for (auto& p : set.patches)
+            if (p.id == patchId)
+                return &p;
+    return nullptr;
+}
+
+std::vector<Patch*> Concert::allPatches()
+{
+    std::vector<Patch*> all;
+    for (auto& set : sets)
+        for (auto& p : set.patches)
+            all.push_back (&p);
+    return all;
+}
+
+void Concert::addDefaultControls()
+{
+    controls.clear();
+    auto add = [this] (ScreenControl::Kind kind, const juce::String& label, juce::Rectangle<float> r, ControlTarget target)
+    {
+        ScreenControl c;
+        c.id = Project::newId();
+        c.kind = kind;
+        c.label = label;
+        c.bounds = r;
+        c.target = target;
+        c.value = kind == ScreenControl::Kind::fader ? 0.75f : kind == ScreenControl::Kind::knob ? 0.5f : 0.0f;
+        controls.push_back (c);
+    };
+    // As MainStage's default keyboard layout: a row of knobs, faders with buttons, and a keyboard.
+    for (int i = 0; i < 8; ++i)
+    {
+        const float x = 0.02f + (float) i * 0.07f;
+        ControlTarget knobTarget;
+        if (i < 4) { knobTarget.kind = ControlTarget::Kind::stripPan; knobTarget.strip = i; }
+        add (ScreenControl::Kind::knob, "Knob " + juce::String (i + 1), { x, 0.03f, 0.06f, 0.18f }, knobTarget);
+        ControlTarget faderTarget;
+        if (i < 4) { faderTarget.kind = ControlTarget::Kind::stripVolume; faderTarget.strip = i; }
+        add (ScreenControl::Kind::fader, "Fader " + juce::String (i + 1), { x, 0.24f, 0.06f, 0.36f }, faderTarget);
+        ControlTarget buttonTarget;
+        if (i == 0) buttonTarget.kind = ControlTarget::Kind::previousPatch;
+        if (i == 1) buttonTarget.kind = ControlTarget::Kind::nextPatch;
+        if (i == 2) buttonTarget.kind = ControlTarget::Kind::playStop;
+        add (ScreenControl::Kind::button, i == 0 ? "Prev" : i == 1 ? "Next" : i == 2 ? "Play" : "Button " + juce::String (i + 1),
+             { x, 0.63f, 0.06f, 0.08f }, buttonTarget);
+    }
+    ControlTarget master;
+    master.kind = ControlTarget::Kind::masterVolume;
+    add (ScreenControl::Kind::fader, "Master", { 0.60f, 0.24f, 0.06f, 0.36f }, master);
+    add (ScreenControl::Kind::keyboard, "Keyboard", { 0.02f, 0.75f, 0.96f, 0.23f }, {});
+}
+
+static juce::var targetToVar (const ControlTarget& t)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("kind", (int) t.kind);
+    o->setProperty ("strip", t.strip);
+    o->setProperty ("slot", t.slot);
+    o->setProperty ("parameter", t.parameter);
+    return juce::var (o);
+}
+
+static ControlTarget targetFromVar (const juce::var& v)
+{
+    ControlTarget t;
+    t.kind = (ControlTarget::Kind) juce::jlimit (0, (int) ControlTarget::Kind::previousPatch, (int) v["kind"]);
+    t.strip = juce::jmax (0, (int) v["strip"]);
+    t.slot = juce::jlimit (-1, TrackProcessors::numInserts - 1, (int) v.getProperty ("slot", -1));
+    t.parameter = juce::jmax (0, (int) v["parameter"]);
+    return t;
+}
+
+juce::var concertToVar (const Concert& c)
+{
+    auto* root = new juce::DynamicObject();
+    juce::Array<juce::var> sets;
+    for (auto& set : c.sets)
+    {
+        auto* so = new juce::DynamicObject();
+        so->setProperty ("id", set.id);
+        so->setProperty ("name", set.name);
+        juce::Array<juce::var> patches;
+        for (auto& p : set.patches)
+        {
+            auto* po = new juce::DynamicObject();
+            po->setProperty ("id", p.id);
+            po->setProperty ("name", p.name);
+            juce::Array<juce::var> strips;
+            for (auto& s : p.strips)
+                strips.add (s);
+            po->setProperty ("strips", strips);
+            auto* mo = new juce::DynamicObject();
+            for (auto& [controlId, target] : p.mappings)
+                mo->setProperty (controlId, targetToVar (target));
+            po->setProperty ("mappings", juce::var (mo));
+            po->setProperty ("marker", p.playbackMarker);
+            po->setProperty ("start", p.startPlayback);
+            po->setProperty ("stop", p.stopPlayback);
+            po->setProperty ("tempo", p.tempo);
+            po->setProperty ("program", p.programChange);
+            patches.add (juce::var (po));
+        }
+        so->setProperty ("patches", patches);
+        sets.add (juce::var (so));
+    }
+    root->setProperty ("sets", sets);
+    juce::Array<juce::var> controls;
+    for (auto& sc : c.controls)
+    {
+        auto* co = new juce::DynamicObject();
+        co->setProperty ("id", sc.id);
+        co->setProperty ("kind", (int) sc.kind);
+        co->setProperty ("label", sc.label);
+        co->setProperty ("bounds", juce::Array<juce::var> { sc.bounds.getX(), sc.bounds.getY(), sc.bounds.getWidth(), sc.bounds.getHeight() });
+        co->setProperty ("cc", sc.midiCC);
+        co->setProperty ("channel", sc.midiChannel);
+        co->setProperty ("value", sc.value);
+        co->setProperty ("target", targetToVar (sc.target));
+        controls.add (juce::var (co));
+    }
+    root->setProperty ("controls", controls);
+    root->setProperty ("active", c.activePatchId);
+    return juce::var (root);
+}
+
+Concert concertFromVar (const juce::var& v)
+{
+    Concert c;
+    if (auto* sets = v["sets"].getArray())
+        for (auto& sv : *sets)
+        {
+            PatchSet set;
+            set.id = sv["id"].toString().isNotEmpty() ? sv["id"].toString() : Project::newId();
+            set.name = sv["name"].toString();
+            if (auto* patches = sv["patches"].getArray())
+                for (auto& pv : *patches)
+                {
+                    Patch p;
+                    p.id = pv["id"].toString().isNotEmpty() ? pv["id"].toString() : Project::newId();
+                    p.name = pv["name"].toString();
+                    if (auto* strips = pv["strips"].getArray())
+                        for (auto& s : *strips)
+                            p.strips.push_back (s.toString());
+                    if (auto* mo = pv["mappings"].getDynamicObject())
+                        for (auto& prop : mo->getProperties())
+                            p.mappings[prop.name.toString()] = targetFromVar (prop.value);
+                    p.playbackMarker = (int) pv.getProperty ("marker", -1);
+                    p.startPlayback = (bool) pv["start"];
+                    p.stopPlayback = (bool) pv["stop"];
+                    p.tempo = (double) pv["tempo"];
+                    p.programChange = (int) pv.getProperty ("program", -1);
+                    set.patches.push_back (std::move (p));
+                }
+            c.sets.push_back (std::move (set));
+        }
+    if (auto* controls = v["controls"].getArray())
+        for (auto& cv : *controls)
+        {
+            ScreenControl sc;
+            sc.id = cv["id"].toString().isNotEmpty() ? cv["id"].toString() : Project::newId();
+            sc.kind = (ScreenControl::Kind) juce::jlimit (0, (int) ScreenControl::Kind::keyboard, (int) cv["kind"]);
+            sc.label = cv["label"].toString();
+            if (auto* b = cv["bounds"].getArray(); b != nullptr && b->size() == 4)
+                sc.bounds = { (float) (double) b->getReference (0), (float) (double) b->getReference (1),
+                              (float) (double) b->getReference (2), (float) (double) b->getReference (3) };
+            sc.midiCC = (int) cv.getProperty ("cc", -1);
+            sc.midiChannel = (int) cv["channel"];
+            sc.value = juce::jlimit (0.0f, 1.0f, (float) (double) cv["value"]);
+            sc.target = targetFromVar (cv["target"]);
+            c.controls.push_back (sc);
+        }
+    c.activePatchId = v["active"].toString();
+    if (c.findPatch (c.activePatchId) == nullptr)
+        c.activePatchId = c.sets.empty() || c.sets.front().patches.empty() ? juce::String() : c.sets.front().patches.front().id;
+    return c;
+}
+
+Patch& Project::addPatch (PatchSet& set, const juce::String& patchName)
+{
+    Patch p;
+    p.id = newId();
+    p.name = patchName;
+    set.patches.push_back (p);
+    auto& ref = set.patches.back();
+    addPatchStrip (ref, Track::Type::instrument);
+    return ref;
+}
+
+Track& Project::addPatchStrip (Patch& patch, Track::Type type)
+{
+    auto t = std::make_unique<Track>();
+    t->id = newId();
+    t->type = type == Track::Type::audio ? Track::Type::audio : Track::Type::instrument;
+    t->name = (t->type == Track::Type::instrument ? "Inst " : "Audio ") + juce::String ((int) patch.strips.size() + 1);
+    t->colour = defaultColourFor (t->type, (int) patch.strips.size());
+    // Audio strips in a patch hear their input live, as in MainStage.
+    t->monitor = t->type == Track::Type::audio;
+    t->pushToLive();
+    auto& ref = *t;
+    patch.strips.push_back (t->id);
+    patchStrips.push_back (std::move (t));
+    if (onTrackCreated)
+        onTrackCreated (ref);
+    return ref;
+}
+
+void Project::removePatchStrip (Patch& patch, const juce::String& stripId)
+{
+    patch.strips.erase (std::remove (patch.strips.begin(), patch.strips.end(), stripId), patch.strips.end());
+    for (auto it = patchStrips.begin(); it != patchStrips.end(); ++it)
+        if ((*it)->id == stripId)
+        {
+            removedTracks[stripId] = std::move (*it);
+            patchStrips.erase (it);
+            return;
+        }
+}
+
+void Project::removePatch (const juce::String& patchId)
+{
+    for (auto& set : concert.sets)
+        for (auto it = set.patches.begin(); it != set.patches.end(); ++it)
+            if (it->id == patchId)
+            {
+                auto strips = it->strips;
+                for (auto& s : strips)
+                    removePatchStrip (*it, s);
+                set.patches.erase (it);
+                if (concert.activePatchId == patchId)
+                {
+                    auto all = concert.allPatches();
+                    concert.activePatchId = all.empty() ? juce::String() : all.front()->id;
+                }
+                return;
+            }
 }
 
 } // namespace thinkin

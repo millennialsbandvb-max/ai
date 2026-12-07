@@ -89,6 +89,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& cm) : commands (c
 MainComponent::~MainComponent()
 {
     toolPalette.reset();
+    performView.reset();
     commands.getKeyMappings()->removeChangeListener (this);
     ctx.closePluginWindows (nullptr);
     pluginHost.getKnownPlugins().removeChangeListener (this);
@@ -114,7 +115,26 @@ void MainComponent::paint (juce::Graphics& g)
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
-    controlBar->setBounds (r.removeFromTop (54));
+    const bool fullPerform = mainStageMode && performView->getMode() == PerformView::Mode::perform;
+    controlBar->setVisible (! fullPerform);
+    if (! fullPerform)
+        controlBar->setBounds (r.removeFromTop (54));
+    if (performView != nullptr)
+        performView->setVisible (mainStageMode);
+    if (mainStageMode)
+    {
+        for (juce::Component* c : { (juce::Component*) inspector.get(), (juce::Component*) tracksArea.get(),
+                                    (juce::Component*) mixer.get(), (juce::Component*) pianoRoll.get(),
+                                    (juce::Component*) dmxEditor.get(), (juce::Component*) divider.get() })
+            if (c != nullptr)
+                c->setVisible (false);
+        performView->setBounds (r);
+        return;
+    }
+    tracksArea->setVisible (true);
+    if (mixer) mixer->setVisible (bottom == BottomPane::mixer);
+    if (pianoRoll) pianoRoll->setVisible (bottom == BottomPane::pianoRoll);
+    if (dmxEditor) dmxEditor->setVisible (bottom == BottomPane::dmxEditor);
     inspector->setVisible (inspectorVisible);
     if (inspectorVisible)
         inspector->setBounds (r.removeFromLeft (Inspector::preferredWidth));
@@ -165,6 +185,80 @@ void MainComponent::showBottomPane (BottomPane pane)
             pianoRoll->showRegion (ctx.pianoRollRegionId);
     }
     resized();
+}
+
+void MainComponent::buildDemoConcert()
+{
+    // A small concert: splits, layers and a song with a backing track.
+    auto& c = project.concert;
+    c = {};
+    project.patchStrips.clear();
+    c.addDefaultControls();
+    auto makeSet = [&c] (const juce::String& name) -> PatchSet&
+    {
+        PatchSet s;
+        s.id = Project::newId();
+        s.name = name;
+        c.sets.push_back (s);
+        return c.sets.back();
+    };
+    makeSet ("Opener");
+    project.addPatch (c.sets[0], "Grand Piano").strips.size();
+    {
+        auto& p = project.addPatch (c.sets[0], "Bass + Pad Split");
+        auto& bass = *project.findTrack (p.strips[0]);
+        bass.name = "Bass";
+        bass.highKey = 59;
+        bass.transpose = -12;
+        auto& pad = project.addPatchStrip (p, Track::Type::instrument);
+        pad.name = "Pad";
+        pad.lowKey = 60;
+        pad.volumeDb = -4.0f;
+    }
+    {
+        auto& p = project.addPatch (c.sets[0], "Layered Strings");
+        project.findTrack (p.strips[0])->name = "Strings";
+        auto& oct = project.addPatchStrip (p, Track::Type::instrument);
+        oct.name = "Strings 8va";
+        oct.transpose = 12;
+        oct.volumeDb = -8.0f;
+        auto& vox = project.addPatchStrip (p, Track::Type::audio);
+        vox.name = "Vocal Mic";
+    }
+    makeSet ("Song 2");
+    {
+        auto& p = project.addPatch (c.sets[1], "Backing Track + Keys");
+        p.startPlayback = true;
+        p.playbackMarker = project.markers.empty() ? -1 : 0;
+        p.tempo = project.bpm;
+        project.findTrack (p.strips[0])->name = "Keys";
+    }
+    c.activePatchId = c.sets[0].patches[1].id;
+    for (auto& s : project.patchStrips)
+        s->pushToLive();
+    project.changed (true);
+}
+
+void MainComponent::setMainStageMode (bool on, PerformView::Mode mode)
+{
+    if (on && performView == nullptr)
+    {
+        performView = std::make_unique<PerformView> (ctx);
+        performView->onExit = [this] { setMainStageMode (false); };
+        addChildComponent (*performView);
+    }
+    if (performView != nullptr)
+    {
+        if (on)
+            performView->setMode (mode);
+        if (on != mainStageMode)
+            performView->setActive (on);
+    }
+    mainStageMode = on;
+    resized();
+    if (on)
+        performView->grabKeyboardFocus();
+    commands.commandStatusChanged();
 }
 
 void MainComponent::showInspector (bool show)
@@ -303,6 +397,13 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case newDmxTrack:        set ("New DMX Lighting Track", "Track"); break;
         case newVideoTrack:      set ("New Video Track", "Track"); break;
         case toggleDmxEditor:    set ("Show DMX Editor", "View", ticked (bottom == BottomPane::dmxEditor)); break;
+        case toggleMainStage:    set ("MainStage Mode", "View", ticked (mainStageMode));
+                                 info.addDefaultKeypress ('m', juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::altModifier); break;
+        case mainStageLayout:    set ("MainStage: Layout", "View", ticked (mainStageMode && performView->getMode() == PerformView::Mode::layout)); break;
+        case mainStageEdit:      set ("MainStage: Edit", "View", ticked (mainStageMode && performView->getMode() == PerformView::Mode::edit)); break;
+        case mainStagePerform:   set ("MainStage: Perform", "View", ticked (mainStageMode && performView->getMode() == PerformView::Mode::perform)); break;
+        case newPatch:           set ("New Patch", "MainStage", 0); info.setActive (mainStageMode); break;
+        case newPatchSet:        set ("New Set", "MainStage", 0); info.setActive (mainStageMode); break;
         case dmxSettings:        set ("DMX Output...", "Settings"); break;
         case openMovie:          set ("Open Movie...", "File"); key ('o', cmd | alt); break;
         case toggleMovieWindow:  set ("Show Movie Window", "View", ticked (videoOutputs->isMovieWindowShowing())); break;
@@ -503,6 +604,12 @@ bool MainComponent::perform (const InvocationInfo& info)
         case newDmxTrack:        addTrack (Track::Type::dmx); break;
         case newVideoTrack:      addTrack (Track::Type::video); break;
         case toggleDmxEditor:    showBottomPane (bottom == BottomPane::dmxEditor ? BottomPane::none : BottomPane::dmxEditor); break;
+        case toggleMainStage:    setMainStageMode (! mainStageMode); break;
+        case mainStageLayout:    setMainStageMode (true, PerformView::Mode::layout); break;
+        case mainStageEdit:      setMainStageMode (true, PerformView::Mode::edit); break;
+        case mainStagePerform:   setMainStageMode (true, PerformView::Mode::perform); break;
+        case newPatch:           if (performView) performView->addPatch(); break;
+        case newPatchSet:        if (performView) performView->addSet(); break;
         case dmxSettings:        showAudioSettings (2); break;
         case openMovie:
         {
@@ -850,6 +957,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 5:
             add ({ toggleInspector, toggleMixer, togglePianoRoll, toggleDmxEditor, toggleMovieWindow, videoOnMainDisplay,
                    openMixer, openPianoRoll });
+            m.addSeparator();
+            add ({ toggleMainStage });
+            m.addSubMenu ("MainStage", sub ({ mainStageLayout, mainStageEdit, mainStagePerform, newPatch, newPatchSet }));
             m.addSeparator();
             add ({ zoomIn, zoomOut, zoomVerticalIn, zoomVerticalOut });
             m.addSubMenu ("Individual Track Zoom", sub ({ trackZoomIn, trackZoomOut, trackZoomReset, trackZoomResetAll }));

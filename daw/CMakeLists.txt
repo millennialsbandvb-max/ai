@@ -124,6 +124,7 @@ target_sources(ThinkinDAW PRIVATE
     Source/UI/Mixer.cpp
     Source/UI/PianoRoll.cpp
     Source/UI/DmxEditor.cpp
+    Source/UI/PerformView.cpp
     Source/UI/VideoWindows.cpp)
 thinkin_configure(ThinkinDAW)
 target_compile_definitions(ThinkinDAW PRIVATE

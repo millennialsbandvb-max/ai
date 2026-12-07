@@ -163,6 +163,61 @@ slightly as their clocks drift, so there are no clicks. The second device
 lags the interface by a few milliseconds, which is fine for listening but not
 for monitoring while you play.
 
+## DMX lighting tracks
+
+*Track > New DMX Lighting Track* makes a track whose regions hold lighting cues: one
+lane per DMX channel (1-512), with points drawn in the **DMX Editor**
+(double-click a DMX region, or *View > Show DMX Editor*). Values ramp between
+points and hold after the last one, so a cue sits on the timeline like any
+region: move, copy, split, loop and mute it.
+
+- Output: an **Enttec DMX USB Pro** (or a compatible "USB Pro" widget), picked
+  under *Settings > DMX Output...*. Windows sees it as a COM port once FTDI's
+  **VCP driver** is installed (Device Manager > Ports should list "USB Serial
+  Port (COMn)").
+- Overlapping DMX tracks merge highest-takes-precedence; mute and solo work as
+  on audio tracks. The editor's live faders override the timeline while you
+  set a look up.
+
+## Video tracks
+
+*Track > New Video Track* (or *File > Open Movie...*, Ctrl+Alt+O), or drop a movie on the tracks area: each video
+track shows thumbnails, and plays in sync with the playhead (scrubbing,
+cycle and jumps included). Several video tracks can play at once:
+
+- **Scoring to picture**: the Movie window (*View > Show Movie Window*) shows
+  the top video track at the playhead.
+- **Live show screens**: in the track's inspector choose *Display 2*, *3*...
+  and it plays full screen on that monitor or projector. Tracks on the same
+  display stack, using their opacity.
+- Movies are decoded with Windows Media Foundation (MP4/H.264, MOV, WMV,
+  AVI...). The movie's own sound is not played; import it as an audio file
+  if you need it.
+
+## MainStage mode
+
+*View > MainStage Mode* (Ctrl+Alt+M) turns thinkin into a live rig, as in
+MainStage. A **concert** holds **sets** and **patches**; each patch has its
+own channel strips (software instruments, or audio strips that hear a live
+input), and the project's tracks play behind them as backing tracks.
+
+- **Layout** (*View > MainStage > Layout*): place knobs, faders, buttons and
+  the keyboard; right-click a control and choose *Learn Hardware Assignment*,
+  then move a knob on your controller.
+- **Edit**: the Patch List (+ for a new patch or set; right-click to rename,
+  duplicate, delete or give it a program change number), the screen controls,
+  the **layers** bar (drag the ends of a strip's bar to split the keyboard,
+  right-click to transpose) and the patch's channel strips. Map a screen
+  control to a strip's volume, pan or any instrument or effect parameter, the
+  master volume, a DMX channel, Play/Stop, or Next/Previous Patch, for every
+  patch or (*This patch only*) for one.
+- Each patch can **set the tempo, jump to a marker and start or stop the
+  tracks**, which is how a song's backing track starts when you pick its patch.
+- **Perform**: full screen with the patch name large and the next patch shown.
+  Arrow keys, the Next/Previous buttons or MIDI program changes step through
+  the patches; notes you hold keep sounding (and release) on the patch you
+  played them with. Esc goes back to Edit.
+
 ## Key commands
 
 thinkin uses Logic's default key commands. On a PC, Command becomes **Ctrl** and

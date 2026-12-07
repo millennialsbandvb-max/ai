@@ -57,6 +57,23 @@ public:
     // Track that receives live MIDI when no instrument track is record-armed.
     void setSelectedTrack (Track* t) { selectedLive.store (t != nullptr ? t->live.get() : nullptr); }
 
+    // ---- MainStage (Perform mode)
+    // In Perform mode live MIDI plays the active patch's strips (by key range)
+    // instead of the selected track. The patch before keeps sounding until its
+    // notes are let go.
+    void setPerformMode (bool on);
+    bool isPerformMode() const { return performMode.load(); }
+    void setActivePatch (const Patch* patch);
+    // MIDI controller and program change messages from the keyboard, for the
+    // screen controls (read on the message thread).
+    struct ControlMessage { int channel, controller, value; bool programChange; };
+    std::vector<ControlMessage> takeControlMessages();
+    // Controllers mapped to screen controls are kept from the instruments.
+    void setControllerBlocked (int cc, bool blocked) { if (cc >= 0 && cc < 128) blockedCC[(size_t) cc].store (blocked); }
+    void clearBlockedControllers() { for (auto& b : blockedCC) b.store (false); }
+    // Plays MIDI as if from a keyboard (the on-screen keyboard).
+    void injectMidi (const juce::MidiMessage& m);
+
     // Called after recording stops and new regions were added.
     std::function<void (const juce::StringArray& messages)> onRecordingFinished;
 
@@ -118,6 +135,12 @@ private:
             juce::AudioBuffer<float> scratch;
             juce::MidiBuffer midi;
             bool rendered = false;
+            // MainStage patch strip: notes it started (by input key), so their
+            // note-offs reach it after the patch changes.
+            bool perf = false;
+            std::array<bool, 128> held {};
+            bool sustainDown = false;
+            juce::int64 idleSamples = std::numeric_limits<juce::int64>::max() / 2;
         };
         double sampleRate = 48000.0;
         double samplesPerBeat = 24000.0;
@@ -159,6 +182,7 @@ private:
         juce::MidiBuffer* liveMidi = nullptr;
         TrackLive* thruTarget = nullptr;
         bool anyArmedInstrument = false;
+        bool perform = false;
         float masterGain = 1.0f;
     };
 
@@ -211,6 +235,11 @@ private:
     std::atomic<bool> playing { false }, recording { false }, metronome { false }, allNotesOff { false };
     std::atomic<float> masterGain { 1.0f }, masterPeakL { 0.0f }, masterPeakR { 0.0f };
     std::atomic<TrackLive*> selectedLive { nullptr };
+    std::atomic<bool> performMode { false };
+    std::array<std::atomic<bool>, 128> blockedCC {};
+    juce::AbstractFifo controlFifo { 1024 };
+    std::vector<ControlMessage> controlFifoData = std::vector<ControlMessage> (1024);
+    void routePerformMidi (Snapshot::TrackState&, int outOffset, int num, const juce::MidiBuffer& in);
 
     // metronome voice
     double clickPhase = 0.0, clickFreq = 1000.0;

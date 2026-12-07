@@ -8,6 +8,7 @@
 #include "../Dmx/DmxOutput.h"
 #include "VideoWindows.h"
 #include "TracksArea.h"
+#include "PerformView.h"
 
 namespace thinkin
 {
@@ -49,7 +50,9 @@ public:
     void showBottomPane (BottomPane);
     void showInspector (bool);
     void selectFirstMidiRegion();
-    void routeDemoToOutputs();   // sends demo tracks to interface outputs (screenshots)
+    void routeDemoToOutputs();
+    void setMainStageMode (bool on, PerformView::Mode mode = PerformView::Mode::edit);
+    void buildDemoConcert();   // sends demo tracks to interface outputs (screenshots)
 
 private:
     class Divider;
@@ -117,6 +120,8 @@ private:
     std::unique_ptr<VideoOutputs> videoOutputs;
     std::unique_ptr<Divider> divider;
     std::unique_ptr<ToolPalette> toolPalette;
+    std::unique_ptr<PerformView> performView;
+    bool mainStageMode = false;
     juce::TooltipWindow tooltips { this, 600 };
 
     bool inspectorVisible = true;

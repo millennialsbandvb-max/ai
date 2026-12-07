@@ -93,6 +93,8 @@ bool save (Project& project, const juce::File& file, bool copyAudio, juce::Strin
     const auto arrangement = project.arrangementToVar (true);
     root->setProperty ("tracks", arrangement["tracks"]);
     root->setProperty ("auxes", arrangement["auxes"]);
+    root->setProperty ("patchStrips", arrangement["patchStrips"]);
+    root->setProperty ("concert", arrangement["concert"]);
     root->setProperty ("stereoOutToSecond", project.stereoOutToSecond);
 
     const auto json = juce::JSON::toString (juce::var (root), false);
@@ -151,6 +153,8 @@ bool load (Project& project, const juce::File& file, juce::String& error)
     auto* tracksHolder = new juce::DynamicObject();
     tracksHolder->setProperty ("tracks", v["tracks"]);
     tracksHolder->setProperty ("auxes", v["auxes"]);
+    tracksHolder->setProperty ("patchStrips", v["patchStrips"]);
+    tracksHolder->setProperty ("concert", v["concert"]);
     project.arrangementFromVar (juce::var (tracksHolder), file.getParentDirectory());
     project.setClean();
     return true;

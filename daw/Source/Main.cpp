@@ -97,6 +97,12 @@ public:
             if (view == "mixer")      window->main->showBottomPane (MainComponent::BottomPane::mixer);
             if (view == "pianoroll")  window->main->showBottomPane (MainComponent::BottomPane::pianoRoll);
             if (view == "dmx")        window->main->showBottomPane (MainComponent::BottomPane::dmxEditor);
+            if (view.startsWith ("mainstage") || view == "perform" || view == "layout")
+            {
+                window->main->buildDemoConcert();
+                window->main->setMainStageMode (true, view == "perform" ? PerformView::Mode::perform
+                                                    : view == "layout" ? PerformView::Mode::layout : PerformView::Mode::edit);
+            }
             window->setSize (1600, 1000);
             if (args.contains ("--exercise"))
                 exerciseCommands();
@@ -161,7 +167,9 @@ private:
                                  zoomToFitLocators, waveformZoomIn, waveformZoomOut, pageRight, pageLeft, pageDown,
                                  pageUp, catchPlayhead, catchPlayhead, pause, pause, stop, fastForward, fastRewind,
                                  openMixer, openPianoRoll, toggleMixer, selectAll, playFromSelection, stop,
-                                 deselectAll, selectPreviousTrack, goToStart };
+                                 deselectAll, selectPreviousTrack, goToStart,
+                                 toggleMainStage, newPatch, newPatchSet, mainStageLayout, mainStagePerform, mainStageEdit,
+                                 undo, undo, redo, toggleMainStage };
         for (int id : sequence)
         {
             const bool ok = commands.invokeDirectly (id, false);

@@ -887,6 +887,186 @@ static void testDriftFifo()
     CHECK_NEAR (peak, 0.5, 0.01);
 }
 
+
+// An instrument that only notes down the MIDI it is given.
+class NoteSpy : public juce::AudioProcessor
+{
+public:
+    NoteSpy() : AudioProcessor (BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo(), true)) {}
+    const juce::String getName() const override { return "Spy"; }
+    void prepareToPlay (double, int) override {}
+    void releaseResources() override {}
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override
+    {
+        b.clear();
+        for (const auto meta : m)
+            messages.push_back (meta.getMessage());
+    }
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+
+    bool got (bool on, int note) const
+    {
+        for (auto& m : messages)
+            if ((on ? m.isNoteOn() : m.isNoteOff()) && m.getNoteNumber() == note)
+                return true;
+        return false;
+    }
+    bool gotController (int cc) const
+    {
+        for (auto& m : messages)
+            if (m.isController() && m.getControllerNumber() == cc)
+                return true;
+        return false;
+    }
+    std::vector<juce::MidiMessage> messages;
+};
+
+static void testMainStage (const juce::File& temp)
+{
+    std::cout << "MainStage\n";
+    Project p;
+    PluginHost host;
+    AudioEngine engine (p, host);
+    PatchSet set;
+    set.id = Project::newId();
+    set.name = "Opener";
+    p.concert.sets.push_back (set);
+    const auto aId = p.addPatch (p.concert.sets[0], "Split").id;   // references die when the next patch is added
+    const auto bId = p.addPatch (p.concert.sets[0], "Piano").id;
+    auto* patchA = p.concert.findPatch (aId);
+    auto* patchB = p.concert.findPatch (bId);
+    CHECK (patchA != nullptr && patchB != nullptr && patchA->strips.size() == 1);
+    if (patchA == nullptr || patchB == nullptr)
+        return;
+    auto& upper = p.addPatchStrip (*patchA, Track::Type::instrument);
+    auto& lower = *p.findTrack (patchA->strips[0]);
+    lower.highKey = 59;
+    lower.transpose = -12;
+    upper.lowKey = 60;
+    auto& piano = *p.findTrack (patchB->strips[0]);
+    CHECK (p.tracks.empty() && p.patchStrips.size() == 3);   // patch strips are not tracks
+    p.changed (true);
+
+    auto spy = [&engine] (Track& t)
+    {
+        auto s = std::make_unique<NoteSpy>();
+        auto* raw = s.get();
+        engine.setSlotProcessor (t, -1, std::move (s), "spy", {});
+        return raw;
+    };
+    auto* lowSpy = spy (lower);
+    auto* upSpy = spy (upper);
+    auto* pianoSpy = spy (piano);
+
+    FakeDevice dev;
+    engine.audioDeviceAboutToStart (&dev);
+    engine.rebuildSnapshot();
+    engine.setPerformMode (true);
+    p.concert.activePatchId = aId;
+    engine.setActivePatch (patchA);
+    juce::AudioBuffer<float> ins (18, 256), outs (18, 256);
+    ins.clear();
+    auto run = [&] (int blocks)
+    {
+        for (int i = 0; i < blocks; ++i)
+            engine.audioDeviceIOCallbackWithContext (ins.getArrayOfReadPointers(), 18, outs.getArrayOfWritePointers(), 18, 256, {});
+    };
+    run (2);
+    engine.injectMidi (juce::MidiMessage::noteOn (1, 48, 0.8f));   // below the split
+    engine.injectMidi (juce::MidiMessage::noteOn (1, 72, 0.8f));   // above it
+    run (4);
+    CHECK (lowSpy->got (true, 36));      // transposed down an octave
+    CHECK (! lowSpy->got (true, 72) && ! lowSpy->got (true, 48));
+    CHECK (upSpy->got (true, 72) && ! upSpy->got (true, 48));
+    CHECK (pianoSpy->messages.empty());  // not the active patch
+
+    // Change patch with keys held: the note-offs still reach the old patch.
+    p.concert.activePatchId = bId;
+    engine.setActivePatch (patchB);
+    engine.injectMidi (juce::MidiMessage::noteOff (1, 48));
+    engine.injectMidi (juce::MidiMessage::noteOn (1, 50, 0.8f));
+    run (4);
+    CHECK (lowSpy->got (false, 36));
+    CHECK (! lowSpy->got (true, 38));
+    CHECK (pianoSpy->got (true, 50));
+    CHECK (! pianoSpy->got (false, 48));
+
+    // A controller mapped to a screen control is kept from the instruments,
+    // and reaches the screen controls.
+    engine.takeControlMessages();
+    engine.setControllerBlocked (1, true);
+    engine.injectMidi (juce::MidiMessage::controllerEvent (1, 1, 100));
+    engine.injectMidi (juce::MidiMessage::controllerEvent (1, 7, 90));
+    run (4);
+    CHECK (! pianoSpy->gotController (1));
+    CHECK (pianoSpy->gotController (7));
+    bool sawCC1 = false;
+    for (auto& m : engine.takeControlMessages())
+        sawCC1 = sawCC1 || (! m.programChange && m.controller == 1 && m.value == 100);
+    CHECK (sawCC1);
+
+    // Out of Perform mode the patch strips are silent to the keyboard.
+    engine.setPerformMode (false);
+    pianoSpy->messages.clear();
+    engine.injectMidi (juce::MidiMessage::noteOn (1, 64, 0.8f));
+    run (4);
+    CHECK (! pianoSpy->got (true, 64));
+    engine.audioDeviceStopped();
+
+    // Save and load: sets, patches, strips with their ranges, controls and mappings.
+    p.concert.addDefaultControls();
+    ControlTarget t;
+    t.kind = ControlTarget::Kind::pluginParameter;
+    t.strip = 1;
+    t.parameter = 3;
+    patchA->mappings[p.concert.controls[0].id] = t;
+    patchA->playbackMarker = 0;
+    patchA->startPlayback = true;
+    patchA->tempo = 132.0;
+    p.concert.controls[1].midiCC = 21;
+    juce::String error;
+    auto file = temp.getChildFile ("Concert").getChildFile ("Concert.thinkin");
+    CHECK (ProjectFile::save (p, file, false, error));
+    Project q;
+    CHECK (ProjectFile::load (q, file, error));
+    CHECK (q.concert.sets.size() == 1 && q.concert.allPatches().size() == 2);
+    CHECK (q.patchStrips.size() == 3);
+    if (auto* qa = q.concert.findPatch (aId))
+    {
+        CHECK (qa->name == "Split" && qa->strips.size() == 2 && qa->startPlayback && qa->playbackMarker == 0);
+        CHECK_NEAR (qa->tempo, 132.0, 1e-9);
+        auto* ql = q.findTrack (qa->strips[0]);
+        CHECK (ql != nullptr && ql->highKey == 59 && ql->transpose == -12 && ql->lowKey == 0);
+        auto it = qa->mappings.find (p.concert.controls[0].id);
+        CHECK (it != qa->mappings.end() && it->second.kind == ControlTarget::Kind::pluginParameter
+               && it->second.strip == 1 && it->second.parameter == 3);
+    }
+    else
+        CHECK (false);
+    CHECK (q.concert.controls.size() == p.concert.controls.size());
+    if (q.concert.controls.size() > 1)
+        CHECK (q.concert.controls[1].midiCC == 21);
+    CHECK (q.concert.activePatchId == bId);
+
+    // Undo brings a deleted patch (and its strips) back.
+    q.beginEdit ("Delete Patch");
+    q.removePatch (aId);
+    CHECK (q.concert.allPatches().size() == 1 && q.patchStrips.size() == 1);
+    CHECK (q.undo());
+    CHECK (q.concert.allPatches().size() == 2 && q.patchStrips.size() == 3);
+}
+
 int main (int argc, char** argv)
 {
     juce::ignoreUnused (argc, argv);
@@ -905,6 +1085,7 @@ int main (int argc, char** argv)
     testDriftFifo();
     testDmx (temp);
     testVideo (temp);
+    testMainStage (temp);
     testLogicPackage();
     testAaf (temp);
 

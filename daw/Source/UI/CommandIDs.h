@@ -52,6 +52,9 @@ namespace thinkin::CommandIDs
         // ---- DMX and video tracks
         newDmxTrack, newVideoTrack, toggleDmxEditor, dmxSettings, openMovie, toggleMovieWindow, videoOnMainDisplay,
 
+        // ---- MainStage mode
+        toggleMainStage, mainStageLayout, mainStageEdit, mainStagePerform, newPatch, newPatchSet,
+
         lastCommand   // keep last
     };
 }

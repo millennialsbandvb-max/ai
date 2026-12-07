@@ -226,6 +226,7 @@ void AudioEngine::restoreAllPlugins (juce::StringArray& errors)
     std::vector<Track*> all;
     for (auto& t : project.tracks) all.push_back (t.get());
     for (auto& a : project.auxes)  all.push_back (a.get());
+    for (auto& p : project.patchStrips)  all.push_back (p.get());
     for (auto* t : all)
     {
         auto fresh = std::make_shared<TrackProcessors>();
@@ -246,6 +247,7 @@ void AudioEngine::prepareAllProcessors()
     std::vector<Track*> all;
     for (auto& t : project.tracks) all.push_back (t.get());
     for (auto& a : project.auxes)  all.push_back (a.get());
+    for (auto& p : project.patchStrips)  all.push_back (p.get());
     for (auto* t : all)
     {
         auto& procs = *t->processors;
@@ -284,10 +286,17 @@ std::unique_ptr<AudioEngine::Snapshot> AudioEngine::buildSnapshot()
             all.push_back (t.get());
     for (auto& a : project.auxes)
         all.push_back (a.get());
+    std::set<const Track*> perfStrips;
+    for (auto& p : project.patchStrips)
+    {
+        all.push_back (p.get());
+        perfStrips.insert (p.get());
+    }
     for (auto* t : all)
     {
         auto ts = std::make_unique<Snapshot::TrackState>();
         ts->id = t->id;
+        ts->perf = perfStrips.count (t) > 0;
         ts->aux = t->type == Track::Type::aux;
         ts->inputBus = t->inputBus;
         for (int i = 0; i < Track::numSends; ++i)
@@ -410,6 +419,17 @@ void AudioEngine::rebuildSnapshot()
     auto s = buildSnapshot();
     {
         const juce::ScopedLock sl (callbackLock);
+        // Patch strips keep their held notes across rebuilds, so no note hangs.
+        if (snapshot != nullptr)
+            for (auto& ts : s->tracks)
+                if (ts->perf)
+                    for (auto& old : snapshot->tracks)
+                        if (old->id == ts->id)
+                        {
+                            ts->held = old->held;
+                            ts->sustainDown = old->sustainDown;
+                            ts->idleSamples = old->idleSamples;
+                        }
         std::swap (snapshot, s);
     }
     s.reset();
@@ -467,6 +487,24 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
 
     liveMidiBuffer.clear();
     midiCollector.removeNextBlockOfMessages (liveMidiBuffer, numSamples);
+    if (performMode.load() && ! liveMidiBuffer.isEmpty())
+    {
+        // Controllers and program changes go to the screen controls too.
+        for (const auto meta : liveMidiBuffer)
+        {
+            const auto m = meta.getMessage();
+            if (! (m.isController() || m.isProgramChange()))
+                continue;
+            int start1, size1, start2, size2;
+            controlFifo.prepareToWrite (1, start1, size1, start2, size2);
+            if (size1 + size2 < 1)
+                break;
+            controlFifoData[(size_t) (size1 > 0 ? start1 : start2)]
+                = { m.getChannel(), m.isController() ? m.getControllerNumber() : m.getProgramChangeNumber(),
+                    m.isController() ? m.getControllerValue() : 0, m.isProgramChange() };
+            controlFifo.finishedWrite (1);
+        }
+    }
 
     const bool isPlaying = playing.load();
     const bool isRecording = recording.load() && isPlaying;
@@ -520,9 +558,10 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
     ctx.numInputs = numInputs;
     ctx.inputIndex = &inputIndex;
     ctx.liveMidi = &liveMidiBuffer;
-    ctx.thruTarget = selectedLive.load();
+    ctx.thruTarget = performMode.load() ? nullptr : selectedLive.load();
+    ctx.perform = performMode.load();
     for (auto& ts : snap.tracks)
-        if (ts->instrument && ts->live->armed.load())
+        if (ts->instrument && ts->live->armed.load() && ! ts->perf)
             ctx.anyArmedInstrument = true;
 
     if (mixBuffer.getNumSamples() < numSamples)
@@ -755,6 +794,27 @@ void AudioEngine::renderChunk (Snapshot& snap, juce::int64 pos, int num, int out
             continue;
 
         auto& live = *ts.live;
+        if (ts.perf)
+        {
+            // A patch strip plays while its patch is active, and for a few
+            // seconds after (held notes, release and effect tails).
+            if (respectAll || ! ctx.liveInput)
+                continue;
+            if (ctx.perform && live.perfActive.load())
+                ts.idleSamples = 0;
+            else
+            {
+                bool holding = ts.sustainDown;
+                for (bool h : ts.held)
+                    holding = holding || h;
+                if (holding)
+                    ts.idleSamples = 0;
+                else
+                    ts.idleSamples += num;
+                if (ts.idleSamples > (juce::int64) (snap.sampleRate * 5.0) && (ctx.liveMidi == nullptr || ctx.liveMidi->isEmpty()))
+                    continue;
+            }
+        }
         const int chans = ts.scratch.getNumChannels();
         juce::AudioBuffer<float> buf (ts.scratch.getArrayOfWritePointers(), chans, num);
         buf.clear();
@@ -810,7 +870,23 @@ void AudioEngine::renderChunk (Snapshot& snap, juce::int64 pos, int num, int out
             }
         }
 
-        if (ctx.liveInput)
+        if (ctx.liveInput && ts.perf)
+        {
+            if (ts.instrument && ctx.liveMidi != nullptr)
+                routePerformMidi (ts, outOffset, num, *ctx.liveMidi);
+            else if (! ts.instrument && ctx.inputs != nullptr && ctx.perform && live.perfActive.load() && live.monitor.load())
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    const int dev = ts.inputChannel + (ts.stereoInput ? ch : 0);
+                    const int in = ctx.inputIndex == nullptr ? dev
+                                 : (dev >= 0 && dev < (int) ctx.inputIndex->size() ? (*ctx.inputIndex)[(size_t) dev] : -1);
+                    if (in >= 0 && in < ctx.numInputs && ctx.inputs[in] != nullptr)
+                        buf.addFrom (ch, 0, ctx.inputs[in] + outOffset, num);
+                }
+            }
+        }
+        else if (ctx.liveInput)
         {
             if (ts.instrument && ctx.liveMidi != nullptr
                 && (live.armed.load() || (! ctx.anyArmedInstrument && &live == ctx.thruTarget)))
@@ -1103,6 +1179,111 @@ void AudioEngine::finishRecording()
         project.changed (true);
     if (onRecordingFinished)
         onRecordingFinished (messages);
+}
+
+//==============================================================================
+void AudioEngine::routePerformMidi (Snapshot::TrackState& ts, int outOffset, int num, const juce::MidiBuffer& in)
+{
+    auto& live = *ts.live;
+    const bool active = performMode.load() && live.perfActive.load();
+    const int low = live.lowKey.load(), high = live.highKey.load(), shift = live.transpose.load();
+    for (const auto meta : in)
+    {
+        if (meta.samplePosition < outOffset || meta.samplePosition >= outOffset + num)
+            continue;
+        auto m = meta.getMessage();
+        const int t = meta.samplePosition - outOffset;
+        if (m.isNoteOn())
+        {
+            const int key = m.getNoteNumber();
+            if (! active || key < low || key > high || ts.held[(size_t) key])
+                continue;
+            const int played = key + shift;
+            if (played < 0 || played > 127)
+                continue;
+            ts.held[(size_t) key] = true;
+            m.setNoteNumber (played);
+            ts.midi.addEvent (m, t);
+        }
+        else if (m.isNoteOff())
+        {
+            const int key = m.getNoteNumber();
+            if (! ts.held[(size_t) key])
+                continue;
+            ts.held[(size_t) key] = false;
+            m.setNoteNumber (juce::jlimit (0, 127, key + shift));
+            ts.midi.addEvent (m, t);
+        }
+        else if (m.isSustainPedalOn() || m.isSustainPedalOff())
+        {
+            // The pedal goes on to the active patch; letting it go also
+            // reaches the patch that was held by it.
+            if (blockedCC[64].load())
+                continue;
+            if (m.isSustainPedalOn() && active)
+            {
+                ts.sustainDown = true;
+                ts.midi.addEvent (m, t);
+            }
+            else if (m.isSustainPedalOff() && (active || ts.sustainDown))
+            {
+                ts.sustainDown = false;
+                ts.midi.addEvent (m, t);
+            }
+        }
+        else if (m.isController())
+        {
+            if (active && ! blockedCC[(size_t) m.getControllerNumber()].load())
+                ts.midi.addEvent (m, t);
+        }
+        else if (m.isProgramChange())
+            continue;   // selects a patch instead
+        else if (active)
+            ts.midi.addEvent (m, t);   // pitch bend, aftertouch
+    }
+}
+
+void AudioEngine::setPerformMode (bool on)
+{
+    performMode.store (on);
+    if (! on)
+        for (auto& p : project.patchStrips)
+            p->live->perfActive.store (false);
+    else
+    {
+        auto* patch = project.concert.findPatch (project.concert.activePatchId);
+        setActivePatch (patch);
+    }
+}
+
+void AudioEngine::setActivePatch (const Patch* patch)
+{
+    for (auto& p : project.patchStrips)
+    {
+        bool in = false;
+        if (patch != nullptr && performMode.load())
+            for (auto& id : patch->strips)
+                in = in || id == p->id;
+        p->live->perfActive.store (in);
+    }
+}
+
+std::vector<AudioEngine::ControlMessage> AudioEngine::takeControlMessages()
+{
+    std::vector<ControlMessage> result;
+    int start1, size1, start2, size2;
+    controlFifo.prepareToRead (controlFifo.getNumReady(), start1, size1, start2, size2);
+    for (int i = 0; i < size1; ++i) result.push_back (controlFifoData[(size_t) (start1 + i)]);
+    for (int i = 0; i < size2; ++i) result.push_back (controlFifoData[(size_t) (start2 + i)]);
+    controlFifo.finishedRead (size1 + size2);
+    return result;
+}
+
+void AudioEngine::injectMidi (const juce::MidiMessage& m)
+{
+    auto copy = m;
+    copy.setTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001);
+    midiCollector.addMessageToQueue (copy);
 }
 
 //==============================================================================
