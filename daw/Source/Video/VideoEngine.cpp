@@ -285,6 +285,29 @@ std::set<int> VideoEngine::getDisplaysInUse() const
     return s;
 }
 
+std::vector<juce::String> VideoEngine::getMovieWindowTracks() const
+{
+    std::vector<juce::String> ids;
+    for (auto& id : order)
+        if (auto p = players.find (id); p != players.end() && p->second->getDisplay() == 0)
+            ids.push_back (id);
+    return ids;
+}
+
+VideoEngine::Layer VideoEngine::getTrackLayer (const juce::String& trackId) const
+{
+    if (auto p = players.find (trackId); p != players.end())
+        return { trackId, p->second->getOpacity(), p->second->getFrame() };
+    return { trackId, 1.0f, {} };
+}
+
+juce::String VideoEngine::getTrackName (const juce::String& trackId) const
+{
+    if (auto* t = project.findTrack (trackId))
+        return t->name;
+    return {};
+}
+
 bool VideoEngine::hasVideo() const { return ! players.empty(); }
 
 juce::Image VideoEngine::getThumbnail (const juce::File& f, double seconds)

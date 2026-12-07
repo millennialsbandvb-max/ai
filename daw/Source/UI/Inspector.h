@@ -41,7 +41,7 @@ private:
     juce::Label outLabel { {}, "Output" }, opacityLabel { {}, "Opacity" }, outInfo;
     juce::ComboBox videoOutput;
     juce::Slider opacity;
-    juce::TextButton dmxButton { "DMX Output..." }, editorButton { "Open DMX Editor" };
+    juce::TextButton dmxButton { "DMX Output..." }, editorButton { "Open DMX Editor" }, movieButton { "Show Movie Window" };
     bool updating = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Inspector)

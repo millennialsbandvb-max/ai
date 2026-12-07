@@ -187,6 +187,18 @@ private:
         juce::PNGImageFormat png;
         png.writeImageToStream (image, out);
         out.flush();
+        // Other windows (movie windows, plug-ins) are saved next to it: name-2.png, ...
+        int n = 1;
+        for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+            if (auto* w = juce::TopLevelWindow::getTopLevelWindow (i); w != nullptr && w != window.get() && w->isVisible())
+            {
+                std::cout << "window: " << w->getName() << " " << w->getBounds().toString() << std::endl;
+                auto shot = w->createComponentSnapshot (w->getLocalBounds(), true, 1.0f);
+                auto f = screenshotFile.getSiblingFile (screenshotFile.getFileNameWithoutExtension() + "-" + juce::String (++n) + ".png");
+                f.deleteFile();
+                juce::FileOutputStream o2 (f);
+                png.writeImageToStream (shot, o2);
+            }
         quit();   // screenshot mode never asks to save
     }
 

@@ -29,6 +29,10 @@ public:
     // The layers going to one screen (0 = the Movie window, n = display n), bottom first.
     std::vector<Layer> getLayers (int display) const;
     std::set<int> getDisplaysInUse() const;   // with at least one video track routed there
+    // Every video track has its own movie window: the tracks sent to it, top first.
+    std::vector<juce::String> getMovieWindowTracks() const;
+    Layer getTrackLayer (const juce::String& trackId) const;
+    juce::String getTrackName (const juce::String& trackId) const;   // message thread
     bool hasVideo() const;
 
     // Small pictures for the regions in the tracks area. May be invalid while they are made.

@@ -720,6 +720,13 @@ public:
                 if (ctx.openDmxEditor)
                     ctx.openDmxEditor();
             }
+            else if (region->kind == Region::Kind::video)
+            {
+                // Brings up the track's own movie window (or its full screen).
+                ctx.selectRegion (region->id, false);
+                if (ctx.showMovieWindowForTrack)
+                    ctx.showMovieWindowForTrack (track->id);
+            }
         }
         else if (track->type == Track::Type::instrument || track->type == Track::Type::dmx)
             createMidiRegion (*track, owner.xToBeat (e.x));

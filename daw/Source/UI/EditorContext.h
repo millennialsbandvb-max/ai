@@ -183,6 +183,7 @@ public:
     std::function<void (Track*)> onSelectedTrackChanged;
     std::function<void()> openPianoRoll;
     std::function<void()> openDmxEditor;
+    std::function<void (const juce::String& trackId)> showMovieWindowForTrack;
     std::function<void()> showDmxSettings;
     std::function<void (const juce::String&)> showMessage;
     std::function<void()> scanPlugins;

@@ -202,8 +202,11 @@ region: move, copy, split, loop and mute it.
 track shows thumbnails, and plays in sync with the playhead (scrubbing,
 cycle and jumps included). Several video tracks can play at once:
 
-- **Scoring to picture**: the Movie window (*Window > Show Movie Window*) shows
-  the top video track at the playhead.
+- **Scoring to picture**: every video track has its **own movie window**,
+  titled with the track's name, that you can move and size on its own. Close
+  one and it stays closed until you double-click one of the track's regions,
+  press *Show Movie Window* in its inspector, or choose *View > Show Movie
+  Windows* (which shows or hides them all).
 - **Live show screens**: in the track's inspector choose *Display 2*, *3*...
   and it plays full screen on that monitor or projector. Tracks on the same
   display stack, using their opacity.

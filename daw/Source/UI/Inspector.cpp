@@ -106,6 +106,9 @@ Inspector::Inspector (EditorContext& c) : ctx (c)
         }
     };
     addChildComponent (opacity);
+    movieButton.setTooltip ("Opens this track's own movie window (or brings its display's picture to the front)");
+    movieButton.onClick = [this] { if (ctx.showMovieWindowForTrack) ctx.showMovieWindowForTrack (shownTrackId); };
+    addChildComponent (movieButton);
     dmxButton.onClick = [this] { if (ctx.showDmxSettings) ctx.showDmxSettings(); };
     editorButton.onClick = [this] { if (ctx.openDmxEditor) ctx.openDmxEditor(); };
     addChildComponent (dmxButton);
@@ -186,6 +189,9 @@ void Inspector::refresh()
     videoOutput.setVisible (isVideo);
     opacity.setVisible (isVideo);
     opacityLabel.setVisible (isVideo);
+    movieButton.setVisible (isVideo);
+    if (isVideo)
+        movieButton.setButtonText (t->videoDisplay == 0 ? "Show Movie Window" : "Show on Display " + juce::String (t->videoDisplay));
     masterStrip->setVisible (t == nullptr || t->hasChannelStrip());
     if (isDmx)
         outInfo.setText ("Universe " + juce::String (t->dmxUniverse) + "\nEnttec DMX USB Pro\n\nTracks share the lights: "
@@ -202,7 +208,8 @@ void Inspector::refresh()
                                  + (i > (int) displays.size() ? ", not connected" : ""), i + 1);
         videoOutput.setSelectedId (t->videoDisplay + 1, juce::dontSendNotification);
         opacity.setValue (t->videoOpacity * 100.0, juce::dontSendNotification);
-        outInfo.setText ("Tracks higher in the list play on top of the ones below on the same screen.",
+        outInfo.setText (t->videoDisplay == 0 ? "This track plays in its own movie window. Double-click a region to bring it up."
+                                              : "Tracks higher in the list play on top of the ones below on the same display.",
                          juce::dontSendNotification);
     }
 
@@ -264,6 +271,7 @@ void Inspector::resized()
         auto opRow = row (22);
         opacityLabel.setBounds (opRow.removeFromLeft (60));
         opacity.setBounds (opRow);
+        movieButton.setBounds (row (24));
         if (dmxButton.isVisible())
         {
             panel = r.reduced (8, 4);

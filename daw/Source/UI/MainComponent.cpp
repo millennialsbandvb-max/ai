@@ -62,6 +62,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& cm) : commands (c
     video->onThumbnailsChanged = [this] { tracksArea->repaint(); };
     ctx.openPianoRoll = [this] { showBottomPane (BottomPane::pianoRoll); };
     ctx.openDmxEditor = [this] { showBottomPane (BottomPane::dmxEditor); };
+    ctx.showMovieWindowForTrack = [this] (const juce::String& id) { videoOutputs->showTrackWindow (id); };
     // Playing the keyboard with a DMX track selected lights its note groups.
     ctx.onSelectedTrackChanged = [this] (Track* t)
     {
@@ -411,7 +412,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case newPatchSet:        set ("New Set", "MainStage", 0); info.setActive (mainStageMode); break;
         case dmxSettings:        set ("DMX Output...", "Settings"); break;
         case openMovie:          set ("Open Movie...", "File"); key ('o', cmd | alt); break;
-        case toggleMovieWindow:  set ("Show Movie Window", "View", ticked (videoOutputs->isMovieWindowShowing())); break;
+        case toggleMovieWindow:  set ("Show Movie Windows", "View", ticked (videoOutputs->isMovieWindowShowing())); break;
         case videoOnMainDisplay: set ("Video Full Screen on This Display", "View", ticked (videoOutputs->isMainDisplayAllowed())); break;
         case duplicateTrack:     set ("New Track With Duplicate Settings", "Track", needTrack); key ('d', cmd); break;
         case duplicateTrackWithContent: set ("New Track With Duplicate Settings and Content", "Track", needTrack); key ('d', cmd | alt | shift); break;
