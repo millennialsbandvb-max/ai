@@ -6,6 +6,7 @@
 #include "PianoRoll.h"
 #include "DmxEditor.h"
 #include "../Dmx/DmxOutput.h"
+#include "VideoWindows.h"
 #include "TracksArea.h"
 
 namespace thinkin
@@ -112,6 +113,8 @@ private:
     std::unique_ptr<PianoRoll> pianoRoll;
     std::unique_ptr<DmxEditor> dmxEditor;
     std::unique_ptr<DmxOutput> dmx;
+    std::unique_ptr<VideoEngine> video;
+    std::unique_ptr<VideoOutputs> videoOutputs;
     std::unique_ptr<Divider> divider;
     std::unique_ptr<ToolPalette> toolPalette;
     juce::TooltipWindow tooltips { this, 600 };

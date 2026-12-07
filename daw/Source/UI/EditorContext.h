@@ -8,6 +8,7 @@ namespace thinkin
 {
 
 class DmxOutput;
+class VideoEngine;
 
 // Waveform overviews for audio regions, one per file.
 class WaveformCache : private juce::ChangeListener
@@ -100,6 +101,7 @@ public:
     juce::String pianoRollRegionId;
     juce::String dmxRegionId;          // region shown in the DMX editor
     DmxOutput* dmx = nullptr;    // set by the main component
+    VideoEngine* video = nullptr;
 
     Track* selectedTrack() { return project.findTrack (selectedTrackId); }
 

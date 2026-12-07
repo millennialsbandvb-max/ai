@@ -100,6 +100,9 @@ public:
             window->setSize (1600, 1000);
             if (args.contains ("--exercise"))
                 exerciseCommands();
+            for (int i = args.indexOf ("--import"); i >= 0 && i + 1 < args.size(); i = args.indexOf ("--import", false, i + 1))
+                window->main->importFiles ({ juce::File::getCurrentWorkingDirectory().getChildFile (args[i + 1]).getFullPathName() },
+                                           0.0, nullptr);
             if (args.contains ("--routes"))
                 window->main->routeDemoToOutputs();
             startTimer (2500);   // let waveforms load

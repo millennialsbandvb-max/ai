@@ -50,7 +50,7 @@ namespace thinkin::CommandIDs
         showToolMenu, openMixer, openPianoRoll, keyCommandsWindow,
 
         // ---- DMX and video tracks
-        newDmxTrack, newVideoTrack, toggleDmxEditor, dmxSettings,
+        newDmxTrack, newVideoTrack, toggleDmxEditor, dmxSettings, openMovie, toggleMovieWindow, videoOnMainDisplay,
 
         lastCommand   // keep last
     };

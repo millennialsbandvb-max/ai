@@ -6,6 +6,7 @@
 #include "../IO/ProjectFile.h"
 #include "../IO/StemsIO.h"
 #include "../Dmx/DmxOutput.h"
+#include "../Video/VideoDecoder.h"
 
 namespace thinkin
 {
@@ -55,6 +56,10 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& cm) : commands (c
 
     dmx = std::make_unique<DmxOutput> (project, engine);
     ctx.dmx = dmx.get();
+    video = std::make_unique<VideoEngine> (project, engine);
+    videoOutputs = std::make_unique<VideoOutputs> (*video);
+    ctx.video = video.get();
+    video->onThumbnailsChanged = [this] { tracksArea->repaint(); };
     ctx.openPianoRoll = [this] { showBottomPane (BottomPane::pianoRoll); };
     ctx.openDmxEditor = [this] { showBottomPane (BottomPane::dmxEditor); };
     ctx.showDmxSettings = [this] { showAudioSettings (2); };
@@ -91,6 +96,8 @@ MainComponent::~MainComponent()
     engine.getSecondDevice().getManager().removeChangeListener (this);
     engine.saveDeviceSetup();
     dmxEditor.reset();
+    videoOutputs.reset();
+    video.reset();
     pianoRoll.reset();
     mixer.reset();
     tracksArea.reset();
@@ -297,6 +304,9 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case newVideoTrack:      set ("New Video Track", "Track"); break;
         case toggleDmxEditor:    set ("Show DMX Editor", "View", ticked (bottom == BottomPane::dmxEditor)); break;
         case dmxSettings:        set ("DMX Output...", "Settings"); break;
+        case openMovie:          set ("Open Movie...", "File"); key ('o', cmd | alt); break;
+        case toggleMovieWindow:  set ("Show Movie Window", "View", ticked (videoOutputs->isMovieWindowShowing())); break;
+        case videoOnMainDisplay: set ("Video Full Screen on This Display", "View", ticked (videoOutputs->isMainDisplayAllowed())); break;
         case duplicateTrack:     set ("New Track With Duplicate Settings", "Track", needTrack); key ('d', cmd); break;
         case duplicateTrackWithContent: set ("New Track With Duplicate Settings and Content", "Track", needTrack); key ('d', cmd | alt | shift); break;
         case deleteTrack:        set ("Delete Track", "Track", needTrack); key (KP::backspaceKey, cmd); key (KP::deleteKey, cmd); break;
@@ -494,6 +504,23 @@ bool MainComponent::perform (const InvocationInfo& info)
         case newVideoTrack:      addTrack (Track::Type::video); break;
         case toggleDmxEditor:    showBottomPane (bottom == BottomPane::dmxEditor ? BottomPane::none : BottomPane::dmxEditor); break;
         case dmxSettings:        showAudioSettings (2); break;
+        case openMovie:
+        {
+            juce::FileChooser chooser ("Open Movie", juce::File::getSpecialLocation (juce::File::userMoviesDirectory),
+                                       VideoDecoder::fileWildcard());
+            if (chooser.browseForMultipleFilesToOpen())
+            {
+                juce::StringArray paths;
+                for (auto& f : chooser.getResults())
+                    paths.add (f.getFullPathName());
+                auto* t = ctx.selectedTrack();
+                importFiles (paths, t != nullptr && t->type == Track::Type::video ? juce::jmax (0.0, engine.getPositionBeats()) : 0.0,
+                             t != nullptr && t->type == Track::Type::video ? t : nullptr);
+            }
+            break;
+        }
+        case toggleMovieWindow:  videoOutputs->showMovieWindow (! videoOutputs->isMovieWindowShowing()); break;
+        case videoOnMainDisplay: videoOutputs->setMainDisplayAllowed (! videoOutputs->isMainDisplayAllowed()); break;
         case duplicateTrack:            duplicateSelectedTrack (false); break;
         case duplicateTrackWithContent: duplicateSelectedTrack (true); break;
         case deleteTrack:
@@ -775,7 +802,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             add ({ saveProject, saveProjectAs });
             m.addSeparator();
-            add ({ importAny });
+            add ({ importAny, openMovie });
             m.addSubMenu ("Import", sub ({ importAudio, importMidi, importAaf, importLogicFolder, importLogicPackage }));
             m.addSubMenu ("Export", sub ({ exportTrack, exportStems, exportMidi }));
             add ({ bounceMix });
@@ -821,7 +848,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             break;
         case 4: add ({ record, recordToggle, toggleMetronome }); break;
         case 5:
-            add ({ toggleInspector, toggleMixer, togglePianoRoll, toggleDmxEditor, openMixer, openPianoRoll });
+            add ({ toggleInspector, toggleMixer, togglePianoRoll, toggleDmxEditor, toggleMovieWindow, videoOnMainDisplay,
+                   openMixer, openPianoRoll });
             m.addSeparator();
             add ({ zoomIn, zoomOut, zoomVerticalIn, zoomVerticalOut });
             m.addSubMenu ("Individual Track Zoom", sub ({ trackZoomIn, trackZoomOut, trackZoomReset, trackZoomResetAll }));
@@ -951,7 +979,7 @@ void MainComponent::chooseAndImport (int command)
             importFiles ({ chooser.getResult().getFullPathName() }, 0.0, nullptr);
         return;
     }
-    const auto pattern = command == importAny ? "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.caf;*.mid;*.midi;*.aaf"
+    const auto pattern = command == importAny ? "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.caf;*.mid;*.midi;*.aaf;" + VideoDecoder::fileWildcard()
                        : command == importAudio ? "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.caf"
                        : command == importMidi ? "*.mid;*.midi" : "*.aaf";
     juce::FileChooser chooser ("Import", docs, pattern);
@@ -998,6 +1026,30 @@ void MainComponent::importFiles (const juce::StringArray& paths, double atBeat, 
         {
             const bool applyTempo = project.endBeat() <= 0.0;
             MidiIO::import (project, f, atBeat, applyTempo, log);
+        }
+        else if (VideoDecoder::isVideoFile (f))
+        {
+            // A movie: onto the video track it was dropped on, or a new one.
+            juce::String error;
+            auto decoder = VideoDecoder::open (f, error);
+            if (decoder == nullptr)
+            {
+                showLog = true;
+                log.add (error);
+                continue;
+            }
+            auto* t = project.findTrack (targetId);
+            if (t == nullptr || t->type != Track::Type::video)
+                t = &project.addTrack (Track::Type::video, f.getFileNameWithoutExtension());
+            Region r;
+            r.id = Project::newId();
+            r.kind = Region::Kind::video;
+            r.name = f.getFileNameWithoutExtension();
+            r.videoFile = f;
+            r.startBeat = atBeat;
+            r.lengthBeats = project.secondsToBeats (juce::jmax (0.1, decoder->getDuration()));
+            t->regions.push_back (r);
+            ctx.selectRegion (r.id, false);
         }
         else if (StemsIO::isAudioFile (f))
             audio.add (f);

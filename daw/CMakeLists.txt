@@ -63,7 +63,9 @@ set(THINKIN_CORE_SOURCES
     Source/IO/Plist.cpp
     Source/Engine/SecondDevice.cpp
     Source/Dmx/SerialPort.cpp
-    Source/Dmx/DmxOutput.cpp)
+    Source/Dmx/DmxOutput.cpp
+    Source/Video/VideoDecoder.cpp
+    Source/Video/VideoEngine.cpp)
 
 set(THINKIN_JUCE_MODULES
     juce::juce_audio_utils
@@ -121,7 +123,8 @@ target_sources(ThinkinDAW PRIVATE
     Source/UI/Inspector.cpp
     Source/UI/Mixer.cpp
     Source/UI/PianoRoll.cpp
-    Source/UI/DmxEditor.cpp)
+    Source/UI/DmxEditor.cpp
+    Source/UI/VideoWindows.cpp)
 thinkin_configure(ThinkinDAW)
 target_compile_definitions(ThinkinDAW PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:ThinkinDAW,JUCE_PRODUCT_NAME>"

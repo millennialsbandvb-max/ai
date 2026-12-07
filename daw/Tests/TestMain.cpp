@@ -11,6 +11,8 @@
 #include "IO/ProjectFile.h"
 #include "IO/StemsIO.h"
 #include "Dmx/DmxOutput.h"
+#include "Video/VideoDecoder.h"
+#include "Video/VideoEngine.h"
 #include <iostream>
 
 using namespace thinkin;
@@ -709,6 +711,119 @@ static void testDmx (const juce::File& temp)
     CHECK (f[0] == 150 && f[1] == 255);
 }
 
+static void testVideo (const juce::File& temp)
+{
+    std::cout << "Video tracks\n";
+    // Where the playhead lands in each region's movie.
+    std::vector<VideoEngine::Clip> clips { { 0.0, 8.0, 0.0, {} }, { 4.0, 12.0, 30.0, {} } };
+    CHECK (VideoEngine::clipAt (clips, 2.0) == &clips[0]);
+    CHECK (VideoEngine::clipAt (clips, 6.0) == &clips[1]);   // the later region is on top
+    CHECK (VideoEngine::clipAt (clips, 12.0) == nullptr);
+
+    // Splitting a video region moves the movie time of the right half.
+    Project p;
+    p.bpm = 120.0;
+    auto& v = p.addTrack (Track::Type::video);
+    CHECK (! v.hasChannelStrip() && Track::regionFits (Track::Type::video, Region::Kind::video)
+           && ! Track::regionFits (Track::Type::video, Region::Kind::audio));
+    Region r;
+    r.id = Project::newId();
+    r.kind = Region::Kind::video;
+    r.startBeat = 4.0;
+    r.lengthBeats = 16.0;
+    r.sourceOffsetSeconds = 1.0;
+    r.videoFile = temp.getChildFile ("clip.mp4");
+    v.regions.push_back (r);
+    auto right = p.splitRegion (v.regions[0], 4.0);   // 4 beats at 120 BPM = 2 s
+    CHECK_NEAR (right.sourceOffsetSeconds, 3.0, 1e-9);
+    v.videoDisplay = 2;
+    v.videoOpacity = 0.5f;
+    v.regions.push_back (right);
+    auto file = temp.getChildFile ("Movie").getChildFile ("Movie.thinkin");
+    juce::String error;
+    CHECK (ProjectFile::save (p, file, false, error));
+    Project q;
+    CHECK (ProjectFile::load (q, file, error));
+    CHECK (q.tracks.size() == 1 && q.tracks[0]->type == Track::Type::video && q.tracks[0]->videoDisplay == 2);
+    if (q.tracks.size() == 1 && q.tracks[0]->regions.size() == 2)
+    {
+        CHECK_NEAR (q.tracks[0]->videoOpacity, 0.5, 1e-6);
+        CHECK (q.tracks[0]->regions[1].kind == Region::Kind::video);
+        CHECK (q.tracks[0]->regions[1].videoFile.getFileName() == "clip.mp4");
+        CHECK_NEAR (q.tracks[0]->regions[1].sourceOffsetSeconds, 3.0, 1e-9);
+    }
+
+    // Decoding, when this machine has ffmpeg (Windows builds use Media Foundation).
+    if (! juce::File ("/usr/bin/ffmpeg").existsAsFile())
+    {
+        std::cout << "  (ffmpeg not installed: decoding not checked)\n";
+        return;
+    }
+    auto movie = temp.getChildFile ("clip.mp4");
+    movie.deleteFile();
+    juce::ChildProcess make;
+    make.start (juce::StringArray { "/usr/bin/ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                                    "color=c=red:s=160x90:r=25:d=2,format=yuv420p", "-f", "lavfi", "-i",
+                                    "color=c=blue:s=160x90:r=25:d=2,format=yuv420p", "-filter_complex", "[0][1]concat=n=2:v=1",
+                                    movie.getFullPathName() });
+    make.waitForProcessToFinish (30000);
+    auto d = VideoDecoder::open (movie, error);
+    CHECK (d != nullptr);
+    if (d == nullptr)
+        return;
+    CHECK (d->getWidth() == 160 && d->getHeight() == 90);
+    CHECK_NEAR (d->getDuration(), 4.0, 0.1);
+    CHECK_NEAR (d->getFrameRate(), 25.0, 0.01);
+    juce::Image img;
+    double t = -1;
+    CHECK (d->readFrameAt (0.5, img, t));
+    CHECK (img.isValid() && img.getPixelAt (80, 45).getRed() > 200 && img.getPixelAt (80, 45).getBlue() < 60);
+    CHECK (d->readFrameAt (3.0, img, t));   // the second half is blue
+    CHECK_NEAR (t, 3.0, 0.05);
+    CHECK (img.getPixelAt (80, 45).getBlue() > 200 && img.getPixelAt (80, 45).getRed() < 60);
+    CHECK (VideoDecoder::isVideoFile (movie) && ! VideoDecoder::isVideoFile (temp.getChildFile ("a.wav")));
+
+    // The engine shows the frame under the playhead: red in the first two seconds, blue after.
+    Project show;
+    show.bpm = 120.0;
+    PluginHost host;
+    AudioEngine engine (show, host);
+    auto& vt = show.addTrack (Track::Type::video);
+    Region clip;
+    clip.id = Project::newId();
+    clip.kind = Region::Kind::video;
+    clip.startBeat = 2.0;
+    clip.lengthBeats = 8.0;    // 4 s at 120 BPM
+    clip.videoFile = movie;
+    vt.regions.push_back (clip);
+    VideoEngine video (show, engine);
+    show.changed (true);
+    auto frameColour = [&video] (double waitSeconds) -> juce::Colour
+    {
+        const auto until = juce::Time::getMillisecondCounterHiRes() + waitSeconds * 1000.0;
+        while (juce::Time::getMillisecondCounterHiRes() < until)
+        {
+            auto layers = video.getLayers (0);
+            if (layers.size() == 1 && layers[0].frame.isValid())
+                return layers[0].frame.getPixelAt (80, 45);
+            juce::Thread::sleep (20);
+        }
+        return juce::Colours::transparentBlack;
+    };
+    engine.setPositionBeats (3.0);     // 0.5 s into the movie
+    auto c1 = frameColour (5.0);
+    CHECK (c1.getRed() > 200 && c1.getBlue() < 60);
+    engine.setPositionBeats (8.0);     // 3 s into the movie
+    juce::Thread::sleep (600);
+    auto c2 = frameColour (5.0);
+    CHECK (c2.getBlue() > 200 && c2.getRed() < 60);
+    engine.setPositionBeats (0.0);     // before the region: nothing
+    juce::Thread::sleep (300);
+    auto layers = video.getLayers (0);
+    CHECK (layers.size() == 1 && ! layers[0].frame.isValid());
+    CHECK (video.getDisplaysInUse() == std::set<int> { 0 });
+}
+
 static void testDriftFifo()
 {
     std::cout << "Second device clock drift\n";
@@ -789,6 +904,7 @@ int main (int argc, char** argv)
     testSendsAndBuses (temp);
     testDriftFifo();
     testDmx (temp);
+    testVideo (temp);
     testLogicPackage();
     testAaf (temp);
 

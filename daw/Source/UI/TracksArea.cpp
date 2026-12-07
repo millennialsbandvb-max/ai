@@ -1,5 +1,7 @@
 #include "TracksArea.h"
 #include "CommandIDs.h"
+#include "../Video/VideoEngine.h"
+#include "../Video/VideoDecoder.h"
 
 namespace thinkin
 {
@@ -961,9 +963,39 @@ private:
     // An empty one-bar region: MIDI on instrument tracks, DMX on DMX tracks.
     void paintVideoRegion (juce::Graphics& g, juce::Rectangle<float> content, const Region& r, juce::Colour colour)
     {
-        g.setColour (colour.brighter (0.8f));
-        g.setFont (theme::font (10.5f));
-        g.drawText (r.videoFile.getFileName(), content.toNearestInt().reduced (4, 0), juce::Justification::centredLeft);
+        // Thumbnails along the region, each showing the movie at its left edge (Logic's movie track).
+        juce::Graphics::ScopedSaveState s (g);
+        g.reduceClipRegion (content.toNearestInt());
+        bool drewAny = false;
+        if (ctx.video != nullptr && r.videoFile.existsAsFile())
+        {
+            const float h = content.getHeight();
+            float w = h * 16.0f / 9.0f;
+            auto probe = ctx.video->getThumbnail (r.videoFile, r.sourceOffsetSeconds);
+            if (probe.isValid())
+                w = juce::jmax (8.0f, h * probe.getWidth() / (float) juce::jmax (1, probe.getHeight()));
+            const auto clip = g.getClipBounds().toFloat();
+            const float first = content.getX() + std::floor ((juce::jmax (content.getX(), clip.getX()) - content.getX()) / w) * w;
+            for (float x = first; x < juce::jmin (content.getRight(), clip.getRight()); x += w)
+            {
+                const double beat = r.startBeat + (x - content.getX()) / ctx.pixelsPerBeat;
+                const double t = r.sourceOffsetSeconds + ctx.project.beatsToSeconds (beat - r.startBeat);
+                auto img = ctx.video->getThumbnail (r.videoFile, t);
+                if (! img.isValid())
+                    continue;
+                g.setOpacity (r.muted ? 0.35f : 0.9f);
+                g.drawImage (img, { x, content.getY(), w, h }, juce::RectanglePlacement::stretchToFit);
+                drewAny = true;
+            }
+            g.setOpacity (1.0f);
+        }
+        if (! drewAny)
+        {
+            g.setColour (colour.brighter (0.8f));
+            g.setFont (theme::font (10.5f));
+            g.drawText (r.videoFile.existsAsFile() ? r.videoFile.getFileName() : "Movie not found: " + r.videoFile.getFileName(),
+                        content.toNearestInt().reduced (4, 0), juce::Justification::centredLeft);
+        }
     }
 
     void createMidiRegion (Track& t, double beat)
