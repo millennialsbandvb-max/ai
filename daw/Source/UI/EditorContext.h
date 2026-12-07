@@ -78,8 +78,20 @@ public:
     enum class Tool { pointer, pencil, scissors, eraser };
     Tool tool = Tool::pointer;
     double snapBeats = 1.0;           // 0 = off
+    double snapBeforeOff = 1.0;       // restored by Toggle Snap (Ctrl+G)
+    bool catchPlayhead = true;        // the view follows the playhead (` toggles)
     double pixelsPerBeat = 28.0;
     int trackHeight = 58;
+    double waveformZoom = 1.0;                       // Logic's waveform vertical zoom
+    std::map<juce::String, double> trackZoom;        // individual track zoom, by track id
+
+    static constexpr int minTrackHeight = 24, maxTrackHeight = 1200;
+    int heightOfTrack (const Track& t) const
+    {
+        const auto it = trackZoom.find (t.id);
+        const double z = it != trackZoom.end() ? it->second : 1.0;
+        return juce::jlimit (minTrackHeight, maxTrackHeight, juce::roundToInt (trackHeight * z));
+    }
 
     juce::String selectedTrackId;
     std::set<juce::String> selectedRegions;

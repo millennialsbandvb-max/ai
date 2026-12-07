@@ -132,14 +132,16 @@ bool exportStems (Project& project, AudioEngine& engine, const juce::File& folde
 
     std::vector<Track*> toExport;
     for (auto& t : project.tracks)
-        if (! options.skipEmptyTracks || ! t->regions.empty())
+        if ((! options.skipEmptyTracks || ! t->regions.empty())
+            && (options.onlyTrackId.isEmpty() || t->id == options.onlyTrackId))
             toExport.push_back (t.get());
 
     int index = 0;
     for (auto* track : toExport)
     {
         ++index;
-        const auto name = juce::String (index).paddedLeft ('0', 2) + " " + juce::File::createLegalFileName (track->name) + ".wav";
+        const auto name = (options.onlyTrackId.isEmpty() ? juce::String (index).paddedLeft ('0', 2) + " " : juce::String())
+                          + juce::File::createLegalFileName (track->name) + ".wav";
         const auto file = folder.getChildFile (name);
         juce::String error;
         auto writer = createWav (file, engine.getSampleRate(), options.bitDepth, error);

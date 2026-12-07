@@ -111,18 +111,52 @@ public:
         }
     }
 
+    // Called while dragging the bottom edge: new height in pixels.
+    std::function<void (Track&, int)> onResize;
+
+    bool nearBottomEdge (juce::Point<int> p) const { return p.y >= getHeight() - 4; }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        setMouseCursor (nearBottomEdge (e.getPosition()) ? juce::MouseCursor::UpDownResizeCursor
+                                                         : juce::MouseCursor::NormalCursor);
+    }
+
+    void mouseExit (const juce::MouseEvent&) override { setMouseCursor (juce::MouseCursor::NormalCursor); }
+
     void mouseDown (const juce::MouseEvent& e) override
     {
         auto* t = track();
         if (t == nullptr)
+            return;
+        resizing = ! e.mods.isPopupMenu() && nearBottomEdge (e.getPosition());
+        startHeight = getHeight();
+        if (resizing)
             return;
         ctx.selectTrack (t);
         if (e.mods.isPopupMenu())
             showMenu();
     }
 
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! resizing)
+            return;
+        if (auto* t = track())
+            if (onResize)
+                onResize (*t, startHeight + e.getDistanceFromDragStartY());
+    }
+
+    void mouseUp (const juce::MouseEvent&) override { resizing = false; }
+
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
+        if (nearBottomEdge (e.getPosition()))
+        {
+            if (auto* t = track(); t != nullptr && onResize)
+                onResize (*t, -1);   // reset to the global height
+            return;
+        }
         if (name.getBounds().contains (e.getPosition()))
             name.showEditor();
     }
@@ -186,6 +220,8 @@ private:
     EditorContext& ctx;
     juce::String trackId;
     int index;
+    bool resizing = false;
+    int startHeight = 0;
     juce::Label name;
     juce::TextButton muteB, soloB, recB, inB;
 };
@@ -411,10 +447,10 @@ public:
         auto& p = ctx.project;
         g.fillAll (theme::laneA);
 
-        const int h = ctx.trackHeight;
         for (int i = 0; i < (int) p.tracks.size(); ++i)
         {
             const int y = owner.trackY (i);
+            const int h = owner.trackHeightAt (i);
             if (y > getHeight() || y + h < 0)
                 continue;
             const bool selected = p.tracks[(size_t) i]->id == ctx.selectedTrackId;
@@ -427,6 +463,7 @@ public:
         for (int i = 0; i < (int) p.tracks.size(); ++i)
         {
             const int y = owner.trackY (i);
+            const int h = owner.trackHeightAt (i);
             if (y > getHeight() || y + h < 0)
                 continue;
             auto& t = *p.tracks[(size_t) i];
@@ -666,7 +703,7 @@ public:
     juce::Rectangle<int> regionBounds (int trackIndex, const Region& r) const
     {
         const int x0 = owner.beatToX (r.startBeat), x1 = owner.beatToX (r.endBeat());
-        return { x0, owner.trackY (trackIndex) + 2, juce::jmax (4, x1 - x0), ctx.trackHeight - 4 };
+        return { x0, owner.trackY (trackIndex) + 2, juce::jmax (4, x1 - x0), owner.trackHeightAt (trackIndex) - 4 };
     }
 
 private:
@@ -688,6 +725,71 @@ private:
             if (regionBounds (trackIndex, *it).contains (pos))
                 return &*it;
         return nullptr;
+    }
+
+    // Waveform straight from the audio in memory, for zoom levels finer than
+    // the overview holds: min/max per pixel, then a line through the samples
+    // with a dot on each once they are far enough apart.
+    void paintSamples (juce::Graphics& g, juce::Rectangle<float> area, const Region& r, double startSeconds,
+                       float gain, double samplesPerPixel)
+    {
+        auto data = ctx.engine.getFileCache().get (r.audioFile, ctx.engine.getSampleRate());
+        if (data == nullptr || data->getNumSamples() == 0)
+            return;
+        const double sr = ctx.engine.getSampleRate();
+        const int chans = juce::jmin (2, data->getNumChannels());
+        const auto clip = g.getClipBounds().toFloat().getIntersection (area);
+        if (clip.isEmpty())
+            return;
+        const double secondsPerPixel = samplesPerPixel / sr;
+        const auto total = (juce::int64) data->getNumSamples();
+        const float bandH = area.getHeight() / (float) chans;
+
+        for (int ch = 0; ch < chans; ++ch)
+        {
+            const float* d = data->getReadPointer (ch);
+            const float mid = area.getY() + bandH * (ch + 0.5f);
+            const float scale = bandH * 0.5f * gain;
+            g.setColour (juce::Colours::white.withAlpha (0.12f));
+            g.drawHorizontalLine ((int) mid, clip.getX(), clip.getRight());
+            g.setColour (r.muted ? theme::textDim : juce::Colours::white.withAlpha (0.85f));
+
+            if (samplesPerPixel >= 1.0)
+            {
+                for (int x = (int) clip.getX(); x < (int) clip.getRight(); ++x)
+                {
+                    const double t = startSeconds + (x - area.getX()) * secondsPerPixel;
+                    auto i0 = (juce::int64) std::floor (t * sr);
+                    auto i1 = (juce::int64) std::floor ((t + secondsPerPixel) * sr) + 1;
+                    i0 = juce::jlimit<juce::int64> (0, total, i0);
+                    i1 = juce::jlimit<juce::int64> (0, total, i1);
+                    if (i1 <= i0)
+                        continue;
+                    auto mm = juce::FloatVectorOperations::findMinAndMax (d + i0, (int) (i1 - i0));
+                    const float y0 = juce::jlimit (mid - bandH * 0.5f, mid + bandH * 0.5f, mid - mm.getEnd() * scale);
+                    const float y1 = juce::jlimit (mid - bandH * 0.5f, mid + bandH * 0.5f, mid - mm.getStart() * scale);
+                    g.drawVerticalLine (x, y0, juce::jmax (y0 + 1.0f, y1));
+                }
+            }
+            else
+            {
+                const double pxPerSample = 1.0 / samplesPerPixel;
+                auto first = (juce::int64) std::floor ((startSeconds + (clip.getX() - area.getX()) * secondsPerPixel) * sr) - 1;
+                auto last = (juce::int64) std::ceil ((startSeconds + (clip.getRight() - area.getX()) * secondsPerPixel) * sr) + 1;
+                first = juce::jlimit<juce::int64> (0, total - 1, first);
+                last = juce::jlimit<juce::int64> (0, total - 1, last);
+                juce::Path path;
+                for (auto i = first; i <= last; ++i)
+                {
+                    const float x = area.getX() + (float) ((i / sr - startSeconds) / secondsPerPixel);
+                    const float y = juce::jlimit (mid - bandH * 0.5f, mid + bandH * 0.5f, mid - d[i] * scale);
+                    if (i == first) path.startNewSubPath (x, y); else path.lineTo (x, y);
+                    if (pxPerSample >= 6.0)
+                        g.fillEllipse (x - 2.0f, y - 2.0f, 4.0f, 4.0f);
+                }
+                g.strokePath (path, juce::PathStrokeType (1.2f));
+            }
+        }
     }
 
     void paintGrid (juce::Graphics& g)
@@ -733,15 +835,18 @@ private:
         {
             if (auto* thumb = ctx.waveforms.get (r.audioFile))
             {
-                if (thumb->getTotalLength() > 0)
-                {
-                    const double start = r.sourceOffsetSeconds;
-                    const double end = start + p.beatsToSeconds (r.lengthBeats);
-                    g.setColour (colour.brighter (0.7f).withAlpha (0.9f));
-                    juce::Graphics::ScopedSaveState s (g);
-                    g.reduceClipRegion (content.toNearestInt());
-                    thumb->drawChannels (g, content.toNearestInt(), start, end, juce::Decibels::decibelsToGain (r.gainDb));
-                }
+                const double start = r.sourceOffsetSeconds;
+                const double end = start + p.beatsToSeconds (r.lengthBeats);
+                const float gain = juce::Decibels::decibelsToGain (r.gainDb) * (float) ctx.waveformZoom;
+                const double samplesPerPixel = ctx.engine.getSampleRate() * p.secondsPerBeat() / ctx.pixelsPerBeat;
+                g.setColour (colour.brighter (0.7f).withAlpha (0.9f));
+                juce::Graphics::ScopedSaveState s (g);
+                g.reduceClipRegion (content.toNearestInt());
+                // Zoomed out: the overview. Zoomed in: the samples themselves.
+                if (samplesPerPixel < 128.0)
+                    paintSamples (g, content, r, start, gain, samplesPerPixel);
+                else if (thumb->getTotalLength() > 0)
+                    thumb->drawChannels (g, content.toNearestInt(), start, end, gain);
             }
             else
             {
@@ -953,12 +1058,36 @@ TracksArea::TracksArea (EditorContext& c, juce::ApplicationCommandManager& cm)
 
     zoomSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     zoomSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    zoomSlider.setRange (2.0, 400.0);
-    zoomSlider.setSkewFactorFromMidPoint (30.0);
-    zoomSlider.setValue (ctx.pixelsPerBeat, juce::dontSendNotification);
-    zoomSlider.setTooltip ("Horizontal zoom (Ctrl + mouse wheel)");
-    zoomSlider.onValueChange = [this] { zoom (zoomSlider.getValue() / ctx.pixelsPerBeat); };
+    // Horizontal zoom, logarithmic: from the whole song down to single samples.
+    zoomSlider.setRange (0.0, 1.0);
+    zoomSlider.setTooltip ("Horizontal zoom (Ctrl+Left/Right, Ctrl or Alt + mouse wheel, pinch)");
+    zoomSlider.onValueChange = [this]
+    {
+        const double lo = std::log (0.5), hi = std::log (maxPixelsPerBeat());
+        zoom (std::exp (lo + zoomSlider.getValue() * (hi - lo)) / ctx.pixelsPerBeat);
+    };
     addAndMakeVisible (zoomSlider);
+
+    vZoomSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    vZoomSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    vZoomSlider.setRange (EditorContext::minTrackHeight, 600.0, 1.0);
+    vZoomSlider.setSkewFactorFromMidPoint (90.0);
+    vZoomSlider.setValue (ctx.trackHeight, juce::dontSendNotification);
+    vZoomSlider.setTooltip ("Vertical zoom: track height (Ctrl+Up/Down)");
+    vZoomSlider.onValueChange = [this] { zoomVertical (vZoomSlider.getValue() / ctx.trackHeight); };
+    addAndMakeVisible (vZoomSlider);
+
+    waveZoomButton.setTooltip ("Waveform zoom: click to enlarge the waveforms, right-click to reset "
+                               "(Ctrl+= / Ctrl+-)");
+    waveZoomButton.setClickingTogglesState (false);
+    waveZoomButton.onClick = [this]
+    {
+        if (juce::ModifierKeys::getCurrentModifiers().isPopupMenu())
+            zoomWaveform (1.0 / ctx.waveformZoom);
+        else
+            zoomWaveform (ctx.waveformZoom >= 16.0 ? 1.0 / ctx.waveformZoom : 2.0);
+    };
+    addAndMakeVisible (waveZoomButton);
 
     ruler = std::make_unique<Ruler> (*this, ctx);
     lanes = std::make_unique<Lanes> (*this, ctx);
@@ -975,6 +1104,7 @@ TracksArea::TracksArea (EditorContext& c, juce::ApplicationCommandManager& cm)
     ctx.project.addListener (this);
     ctx.addChangeListener (this);
     ctx.waveforms.onUpdate = [this] { lanes->repaint(); };
+    zoom (1.0, 0);   // sets the zoom slider
     rebuildHeaders();
     updateToolButtons();
     startTimerHz (30);
@@ -997,10 +1127,38 @@ double TracksArea::xToBeat (int x) const
     return scrollBeats + x / ctx.pixelsPerBeat;
 }
 
+int TracksArea::trackY (int index) const
+{
+    int y = 0;
+    const int n = juce::jmin (index, (int) ctx.project.tracks.size());
+    for (int i = 0; i < n; ++i)
+        y += ctx.heightOfTrack (*ctx.project.tracks[(size_t) i]);
+    return y - scrollY;
+}
+
+int TracksArea::trackHeightAt (int index) const
+{
+    if (index < 0 || index >= (int) ctx.project.tracks.size())
+        return ctx.trackHeight;
+    return ctx.heightOfTrack (*ctx.project.tracks[(size_t) index]);
+}
+
+int TracksArea::contentHeight() const
+{
+    return trackY ((int) ctx.project.tracks.size()) + scrollY + ctx.trackHeight;
+}
+
 int TracksArea::trackIndexAtY (int y) const
 {
-    const int i = (y + scrollY) / ctx.trackHeight;
-    return (y + scrollY) >= 0 && i < (int) ctx.project.tracks.size() ? i : -1;
+    int top = -scrollY;
+    for (int i = 0; i < (int) ctx.project.tracks.size(); ++i)
+    {
+        const int h = ctx.heightOfTrack (*ctx.project.tracks[(size_t) i]);
+        if (y >= top && y < top + h)
+            return i;
+        top += h;
+    }
+    return -1;
 }
 
 void TracksArea::paint (juce::Graphics& g)
@@ -1042,7 +1200,11 @@ void TracksArea::resized()
     }
     bar.removeFromLeft (10);
     snapBox.setBounds (bar.removeFromLeft (110));
-    zoomSlider.setBounds (bar.removeFromRight (140));
+    zoomSlider.setBounds (bar.removeFromRight (130));
+    bar.removeFromRight (6);
+    vZoomSlider.setBounds (bar.removeFromRight (90));
+    bar.removeFromRight (6);
+    waveZoomButton.setBounds (bar.removeFromRight (bar.getHeight() + 6).reduced (2, 3));
 
     constexpr int sb = 12;
     auto content = r;
@@ -1060,14 +1222,25 @@ void TracksArea::rebuildHeaders()
 {
     headers.clear();
     for (int i = 0; i < (int) ctx.project.tracks.size(); ++i)
-        headerHolder.addAndMakeVisible (headers.add (new Header (ctx, *ctx.project.tracks[(size_t) i], i)));
+    {
+        auto* h = headers.add (new Header (ctx, *ctx.project.tracks[(size_t) i], i));
+        h->onResize = [this] (Track& t, int height)
+        {
+            if (height < 0) { resetTrackZoom (&t); return; }
+            const int h2 = juce::jlimit (EditorContext::minTrackHeight, EditorContext::maxTrackHeight, height);
+            ctx.trackZoom[t.id] = (double) h2 / ctx.trackHeight;
+            resized();
+            lanes->repaint();
+        };
+        headerHolder.addAndMakeVisible (h);
+    }
     layoutHeaders();
 }
 
 void TracksArea::layoutHeaders()
 {
     for (int i = 0; i < headers.size(); ++i)
-        headers[i]->setBounds (0, trackY (i), headerWidth, ctx.trackHeight);
+        headers[i]->setBounds (0, trackY (i), headerWidth, trackHeightAt (i));
 }
 
 void TracksArea::updateScrollBars()
@@ -1076,8 +1249,7 @@ void TracksArea::updateScrollBars()
     const double visibleBeats = lanes->getWidth() / ctx.pixelsPerBeat;
     hScroll.setRangeLimits (0.0, juce::jmax (contentBeats, scrollBeats + visibleBeats), juce::dontSendNotification);
     hScroll.setCurrentRange (scrollBeats, visibleBeats, juce::dontSendNotification);
-    const int contentHeight = (int) ctx.project.tracks.size() * ctx.trackHeight + ctx.trackHeight;
-    vScroll.setRangeLimits (0.0, juce::jmax (contentHeight, lanes->getHeight()), juce::dontSendNotification);
+    vScroll.setRangeLimits (0.0, juce::jmax (contentHeight(), lanes->getHeight()), juce::dontSendNotification);
     vScroll.setCurrentRange (scrollY, lanes->getHeight(), juce::dontSendNotification);
 }
 
@@ -1092,24 +1264,174 @@ void TracksArea::scrollBarMoved (juce::ScrollBar* bar, double start)
     lanes->repaint();
 }
 
+double TracksArea::maxPixelsPerBeat() const
+{
+    // Zoom in until one sample is 16 pixels wide, as Logic does.
+    const double samplesPerBeat = ctx.engine.getSampleRate() * ctx.project.secondsPerBeat();
+    return juce::jmax (400.0, samplesPerBeat * 16.0);
+}
+
 void TracksArea::zoom (double factor, int anchorX)
 {
     if (anchorX < 0)
         anchorX = juce::jlimit (0, lanes->getWidth(), beatToX (ctx.engine.getPositionBeats()));
     const double anchorBeat = xToBeat (anchorX);
-    ctx.pixelsPerBeat = juce::jlimit (2.0, 400.0, ctx.pixelsPerBeat * factor);
+    ctx.pixelsPerBeat = juce::jlimit (0.5, maxPixelsPerBeat(), ctx.pixelsPerBeat * factor);
     scrollBeats = juce::jmax (0.0, anchorBeat - anchorX / ctx.pixelsPerBeat);
-    zoomSlider.setValue (ctx.pixelsPerBeat, juce::dontSendNotification);
+    const double lo = std::log (0.5), hi = std::log (maxPixelsPerBeat());
+    zoomSlider.setValue ((std::log (ctx.pixelsPerBeat) - lo) / (hi - lo), juce::dontSendNotification);
     updateScrollBars();
     ruler->repaint();
     lanes->repaint();
 }
 
+void TracksArea::ensureTrackVisible (int index)
+{
+    if (index < 0)
+        return;
+    const int top = trackY (index) + scrollY;
+    const int bottom = top + trackHeightAt (index);
+    if (top < scrollY)
+        scrollY = top;
+    else if (bottom > scrollY + lanes->getHeight())
+        scrollY = juce::jmax (0, juce::jmin (top, bottom - lanes->getHeight()));
+    layoutHeaders();
+    updateScrollBars();
+    lanes->repaint();
+}
+
+void TracksArea::zoomVertical (double factor)
+{
+    ctx.trackHeight = juce::jlimit (EditorContext::minTrackHeight, 600, juce::roundToInt (ctx.trackHeight * factor));
+    vZoomSlider.setValue (ctx.trackHeight, juce::dontSendNotification);
+    scrollY = juce::jlimit (0, juce::jmax (0, contentHeight() - lanes->getHeight()), scrollY);
+    resized();
+    if (auto* t = ctx.selectedTrack())
+        ensureTrackVisible (ctx.project.indexOf (t));
+    lanes->repaint();
+}
+
+void TracksArea::zoomTrack (Track& t, double factor)
+{
+    auto& z = ctx.trackZoom[t.id];
+    if (z <= 0.0) z = 1.0;
+    const int current = ctx.heightOfTrack (t);
+    const int wanted = juce::jlimit (EditorContext::minTrackHeight, EditorContext::maxTrackHeight,
+                                     juce::roundToInt (current * factor));
+    z = (double) wanted / ctx.trackHeight;
+    resized();
+    ensureTrackVisible (ctx.project.indexOf (&t));
+}
+
+void TracksArea::resetTrackZoom (Track* t)
+{
+    if (t == nullptr)
+        ctx.trackZoom.clear();
+    else
+        ctx.trackZoom.erase (t->id);
+    resized();
+    lanes->repaint();
+}
+
+void TracksArea::zoomWaveform (double factor)
+{
+    ctx.waveformZoom = juce::jlimit (1.0, 64.0, ctx.waveformZoom * factor);
+    waveZoomButton.setButtonText (ctx.waveformZoom > 1.01 ? "W" + juce::String (juce::roundToInt (ctx.waveformZoom)) + "x" : "W");
+    waveZoomButton.setToggleState (ctx.waveformZoom > 1.01, juce::dontSendNotification);
+    lanes->repaint();
+}
+
+void TracksArea::toggleZoomToFit()
+{
+    if (beforeFit)
+    {
+        // Back to the zoom before "fit", as Logic's Z does.
+        ctx.pixelsPerBeat = beforeFit->pixelsPerBeat;
+        ctx.trackHeight = beforeFit->trackHeight;
+        scrollBeats = beforeFit->scrollBeats;
+        scrollY = beforeFit->scrollY;
+        beforeFit.reset();
+        vZoomSlider.setValue (ctx.trackHeight, juce::dontSendNotification);
+        zoom (1.0, 0);
+        resized();
+        return;
+    }
+    beforeFit = ZoomState { ctx.pixelsPerBeat, scrollBeats, ctx.trackHeight, scrollY };
+
+    // Fit the selected regions, or everything when nothing is selected.
+    double s = 1e12, e = 0.0;
+    int firstTrack = 1 << 30, lastTrack = -1;
+    for (int i = 0; i < (int) ctx.project.tracks.size(); ++i)
+        for (auto& r : ctx.project.tracks[(size_t) i]->regions)
+            if (ctx.selectedRegions.empty() || ctx.selectedRegions.count (r.id) > 0)
+            {
+                s = juce::jmin (s, r.startBeat);
+                e = juce::jmax (e, r.endBeat());
+                firstTrack = juce::jmin (firstTrack, i);
+                lastTrack = juce::jmax (lastTrack, i);
+            }
+    if (e <= s)
+    {
+        s = 0.0;
+        e = juce::jmax (16.0, ctx.project.endBeat());
+        firstTrack = 0;
+        lastTrack = (int) ctx.project.tracks.size() - 1;
+    }
+    const double margin = (e - s) * 0.03;
+    ctx.pixelsPerBeat = juce::jlimit (0.5, maxPixelsPerBeat(), lanes->getWidth() / (e - s + 2.0 * margin));
+    scrollBeats = juce::jmax (0.0, s - margin);
+    if (lastTrack >= firstTrack)
+    {
+        const int count = lastTrack - firstTrack + 1;
+        ctx.trackHeight = juce::jlimit (EditorContext::minTrackHeight, 600, lanes->getHeight() / count);
+        vZoomSlider.setValue (ctx.trackHeight, juce::dontSendNotification);
+        resized();
+        scrollY = juce::jmax (0, trackY (firstTrack) + scrollY);
+    }
+    zoom (1.0, 0);
+    resized();
+}
+
+void TracksArea::zoomToFitLocators()
+{
+    const double s = ctx.project.cycleStartBeat, e = ctx.project.cycleEndBeat;
+    if (e <= s)
+        return;
+    ctx.pixelsPerBeat = juce::jlimit (0.5, maxPixelsPerBeat(), lanes->getWidth() / (e - s));
+    scrollBeats = s;
+    zoom (1.0, 0);
+}
+
+void TracksArea::page (int horizontal, int vertical)
+{
+    if (horizontal != 0)
+        scrollBeats = juce::jmax (0.0, scrollBeats + horizontal * lanes->getWidth() / ctx.pixelsPerBeat);
+    if (vertical != 0)
+        scrollY = juce::jlimit (0, juce::jmax (0, contentHeight() - lanes->getHeight()), scrollY + vertical * lanes->getHeight());
+    layoutHeaders();
+    updateScrollBars();
+    ruler->repaint();
+    lanes->repaint();
+}
+
+void TracksArea::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
+{
+    zoom (scaleFactor, e.getEventRelativeTo (lanes.get()).getPosition().x);
+}
+
 void TracksArea::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     const auto pos = e.getEventRelativeTo (lanes.get()).getPosition();
-    if (e.mods.isCommandDown() || e.mods.isCtrlDown())
-        zoom (w.deltaY > 0 ? 1.15 : 1.0 / 1.15, pos.x);
+    if (e.mods.isCommandDown() || e.mods.isCtrlDown() || e.mods.isAltDown())
+    {
+        // Ctrl or Alt (Logic's Option) + wheel zooms horizontally around the
+        // pointer; add Shift to zoom vertically.
+        const float d = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : w.deltaX;
+        if (e.mods.isShiftDown())
+            zoomVertical (d > 0 ? 1.12 : 1.0 / 1.12);
+        else
+            zoom (std::pow (1.25, d * 4.0), pos.x);
+    }
     else if (e.mods.isShiftDown() || std::abs (w.deltaX) > std::abs (w.deltaY))
     {
         const float d = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY;
@@ -1120,7 +1442,7 @@ void TracksArea::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhe
     }
     else
     {
-        const int maxY = juce::jmax (0, (int) ctx.project.tracks.size() * ctx.trackHeight + ctx.trackHeight - lanes->getHeight());
+        const int maxY = juce::jmax (0, contentHeight() - lanes->getHeight());
         scrollY = juce::jlimit (0, maxY, scrollY - juce::roundToInt (w.deltaY * 200.0f));
         layoutHeaders();
         updateScrollBars();
@@ -1145,7 +1467,7 @@ void TracksArea::timerCallback()
     const int x = beatToX (ctx.engine.getPositionBeats());
     if (x != lastPlayheadX)
     {
-        if (ctx.engine.isPlaying() && (x > lanes->getWidth() - 20 || x < 0))
+        if (ctx.catchPlayhead && ctx.engine.isPlaying() && (x > lanes->getWidth() - 20 || x < 0))
         {
             scrollBeats = juce::jmax (0.0, ctx.engine.getPositionBeats() - 1.0);   // page with the playhead
             updateScrollBars();
@@ -1224,9 +1546,9 @@ void TracksArea::showMenu (int which, juce::Component& target)
                         CommandIDs::zoomIn, CommandIDs::zoomOut })
             m.addCommandItem (cm, id);
         m.addSeparator();
-        m.addItem ("Track Height: Small", [this] { ctx.trackHeight = 44; resized(); lanes->repaint(); });
-        m.addItem ("Track Height: Medium", [this] { ctx.trackHeight = 58; resized(); lanes->repaint(); });
-        m.addItem ("Track Height: Large", [this] { ctx.trackHeight = 90; resized(); lanes->repaint(); });
+        m.addItem ("Track Height: Small", [this] { zoomVertical (44.0 / ctx.trackHeight); });
+        m.addItem ("Track Height: Medium", [this] { zoomVertical (58.0 / ctx.trackHeight); });
+        m.addItem ("Track Height: Large", [this] { zoomVertical (90.0 / ctx.trackHeight); });
     }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target));
 }

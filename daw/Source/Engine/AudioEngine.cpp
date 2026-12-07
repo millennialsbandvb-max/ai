@@ -136,6 +136,17 @@ void AudioEngine::stop()
     allNotesOff.store (true);
 }
 
+void AudioEngine::pause()
+{
+    if (recording.load())
+    {
+        finishRecording();
+        return;
+    }
+    playing.store (false);
+    allNotesOff.store (true);
+}
+
 void AudioEngine::togglePlay()
 {
     if (playing.load())

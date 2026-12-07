@@ -21,6 +21,7 @@ namespace thinkin::StemsIO
         bool includeMidiFile = true;      // also write the instrument tracks as one MIDI file
         bool includeInfoFile = true;      // a text file with tempo, signature and key
         bool skipEmptyTracks = true;
+        juce::String onlyTrackId;         // Export Track as Audio File: just this track
     };
 
     // Renders every track from bar 1 to the end of the project into its own

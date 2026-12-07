@@ -18,6 +18,35 @@ namespace thinkin::CommandIDs
 
         toggleInspector, toggleMixer, togglePianoRoll, zoomIn, zoomOut,
 
-        toolPointer, toolPencil, toolScissors, toolEraser
+        toolPointer, toolPencil, toolScissors, toolEraser,
+
+        // ---- added to match Logic's default key commands
+        importAny, exportTrack,
+        recordToggle, pause, fastRewind, fastForward, goToLeftLocator, goToRightLocator, goToPosition,
+        roundedCycleToSelection, playFromSelection, moveLocatorsForward, moveLocatorsBackward,
+        doubleCycle, halveCycle, goToSelectionStart, goToSelectionEnd, goToEndOfLastRegion,
+
+        createMarker, deleteMarker, previousMarker, nextMarker, setLocatorsByMarker,
+        setLocatorsByPreviousMarker, setLocatorsByNextMarker, renameMarker, goToMarkerNumber,
+        goToMarker1, goToMarker2, goToMarker3, goToMarker4, goToMarker5, goToMarker6, goToMarker7,
+        goToMarker8, goToMarker9,
+
+        clearSolo, muteOffAll, monitorTrack,
+
+        cutRegions, copyRegions, pasteRegions, deselectAll, invertSelection, selectInsideLocators,
+        selectPreviousTrack, selectNextTrack, selectPreviousRegion, selectNextRegion,
+        togglePreviousRegion, toggleNextRegion,
+
+        splitAtLocators, joinRegions, quantizeRegions, nudgeLeft, nudgeRight,
+        transposeUp, transposeDown, transposeOctaveUp, transposeOctaveDown,
+        moveRegionToPlayhead, toggleSnap,
+
+        duplicateTrack, duplicateTrackWithContent, renameTrack,
+
+        zoomVerticalIn, zoomVerticalOut, trackZoomIn, trackZoomOut, trackZoomReset, trackZoomResetAll,
+        zoomToFit, zoomToFitLocators, waveformZoomIn, waveformZoomOut,
+        pageLeft, pageRight, pageUp, pageDown, catchPlayhead,
+
+        showToolMenu, openMixer, openPianoRoll, keyCommandsWindow
     };
 }

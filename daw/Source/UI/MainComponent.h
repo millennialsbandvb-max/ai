@@ -50,6 +50,7 @@ public:
 
 private:
     class Divider;
+    class ToolPalette;
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
@@ -69,10 +70,32 @@ private:
     void afterProjectLoaded();
 
     void deleteSelectedRegions();
-    void splitRegionsAtPlayhead();
+    void splitRegionsAt (std::vector<double> beats);
     void repeatSelection();
     void addTrack (Track::Type);
     void moveBars (int bars);
+    void moveTo (double beat);
+    void editSelectedRegions (const juce::String& undoName, std::function<void (Track&, Region&)>);
+    bool selectionRange (double& start, double& end);    // false when no regions are selected
+    void setLocators (double start, double end, bool enableCycle = true);
+    int markerAt (double beat) const;                    // -1 = before the first marker
+    void goToMarker (int index, bool setLocatorsToMarker, bool enableCycle);
+    void stepRegionSelection (int direction, bool toggle);
+    void copySelectedRegions();
+    void pasteRegionsAtPlayhead();
+    void joinSelectedRegions();
+    void duplicateSelectedTrack (bool withContent);
+    void doExportTrack();
+    void askForText (const juce::String& title, const juce::String& label, const juce::String& initial,
+                     std::function<void (const juce::String&)> onOk);
+    void showToolPalette();
+    void showKeyCommandEditor();
+    void loadKeyMappings();
+    void saveKeyMappings();
+
+    struct ClipboardItem { juce::String trackId; int trackIndex = 0; Region region; };
+    std::vector<ClipboardItem> clipboard;
+    std::vector<juce::String> recalledSolo;   // Alt+S brings these solos back
 
     juce::ApplicationCommandManager& commands;
     Project project;
@@ -86,6 +109,7 @@ private:
     std::unique_ptr<Mixer> mixer;
     std::unique_ptr<PianoRoll> pianoRoll;
     std::unique_ptr<Divider> divider;
+    std::unique_ptr<ToolPalette> toolPalette;
     juce::TooltipWindow tooltips { this, 600 };
 
     bool inspectorVisible = true;

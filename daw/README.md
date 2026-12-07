@@ -80,9 +80,13 @@ pull audio off a Mac project, not as a full transfer.
 
 - **Tracks area**: audio and software-instrument tracks; regions with waveforms
   and note overviews; move (Alt to copy, between tracks too), trim either edge,
-  split, repeat, mute, delete; snap to bar, beat, 1/8, 1/16 or off; pointer,
-  pencil, scissors and eraser tools; cycle range and markers in the ruler;
+  split, join, repeat, mute, cut, copy, paste, nudge, transpose, delete; snap
+  to bar, beat, 1/8, 1/16 or off; pointer, pencil, scissors and eraser tools
+  (with Logic's T tool menu); cycle range and markers in the ruler;
   drag-and-drop of audio, MIDI, AAF files and folders; undo and redo.
+- **Zoom**: horizontal zoom from the whole song down to single samples,
+  vertical zoom for all tracks or one track at a time (drag a header's bottom
+  edge), waveform zoom, zoom to fit, and Logic's zoom keys.
 - **Inspector**: region gain, fades and quantize, plus the selected track's
   channel strip next to Stereo Out.
 - **Mixer**: input or instrument slot, six audio effect slots, eight sends
@@ -161,19 +165,91 @@ for monitoring while you play.
 
 ## Key commands
 
+thinkin uses Logic's default key commands. On a PC, Command becomes **Ctrl** and
+Option becomes **Alt**. Logic's Control key also becomes Ctrl, except where Logic
+already uses Command with the same key; then it becomes **Ctrl+Alt** (Control-R,
+Record Enable, is Ctrl+Alt+R because Ctrl+R is Repeat). Open
+*Settings > Key Commands > Edit Assignments* (Alt+K) to see every command or
+change a key. Your changes are kept in `%APPDATA%\thinkin\KeyCommands.xml`.
+
+**Transport**
+
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
-| Space | Play / Stop | R | Record |
+| Space | Play or Stop | Shift+Space | Play from selection |
+| R | Record | Numpad * | Record toggle |
+| Numpad 0 | Stop | Numpad . | Pause |
+| , / . | Rewind / Forward one bar | Shift+, / Shift+. | Fast rewind / forward |
+| Return | Go to beginning | Alt+Return | Go to end of last region |
+| / | Go to position | Ctrl+Home / Ctrl+End | Go to selection start / end |
 | C | Cycle | K | Metronome |
-| Return | Go to beginning | , / . | Back / forward one bar |
-| I | Inspector | X | Mixer |
-| P | Piano Roll | Esc | Pointer tool |
-| M / S | Mute / Solo track | Alt+R | Record-enable track |
-| Ctrl+T | Split at playhead | Ctrl+R | Repeat regions |
-| Ctrl+M | Mute regions | Ctrl+U | Cycle to selection |
-| Ctrl+Alt+A | New audio track | Ctrl+Alt+S | New instrument track |
-| Ctrl+Z / Ctrl+Shift+Z | Undo / Redo | Ctrl+B | Bounce |
-| Shift+Ctrl+E | Export all tracks | Shift+Ctrl+I | Import audio |
+| Ctrl+U / U | Locators by regions (rounded with U) | Ctrl+Shift+, / . | Move locators by cycle length |
+| Ctrl+Alt+Shift+, / . | Halve / double cycle | | |
+
+**Markers**
+
+| Key | Action | Key | Action |
+| --- | --- | --- | --- |
+| Alt+' | Create marker | Alt+Backspace | Delete marker |
+| Shift+' | Rename marker | Alt+, / Alt+. | Previous / next marker and set locators |
+| Ctrl+Alt+C | Set locators by marker | Ctrl+Alt+, / . | Locators by previous / next marker |
+| Numpad 1-9 | Go to marker 1-9 | Alt+/ | Go to marker number |
+
+**Tracks and selection**
+
+| Key | Action | Key | Action |
+| --- | --- | --- | --- |
+| Up / Down | Select previous / next track | Left / Right | Select previous / next region |
+| Shift+Left / Right | Add or remove region from selection | Ctrl+A / Shift+D / Shift+I | Select all / Deselect all / Invert |
+| M / S | Mute / Solo track | Alt+S | Clear solo (press again to bring it back) |
+| Ctrl+Alt+R | Record enable track | Ctrl+Alt+I | Input monitoring |
+| Ctrl+Shift+M | Mute off for all | Shift+Return | Rename track |
+| Ctrl+Alt+A | New audio track | Ctrl+Alt+S | New software instrument track |
+| Ctrl+D | New track with duplicate settings | Ctrl+Alt+Shift+D | ... and content |
+| Ctrl+Backspace | Delete track | Shift+L | Select all inside locators |
+
+**Editing**
+
+| Key | Action | Key | Action |
+| --- | --- | --- | --- |
+| Ctrl+X / C / V | Cut / Copy / Paste (at the playhead, on the selected track) | Backspace or Delete | Delete |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / Redo | Ctrl+T | Split at playhead |
+| Ctrl+Alt+T | Split at locators | Ctrl+J | Join MIDI regions |
+| Ctrl+R | Repeat | Ctrl+M | Mute regions |
+| Q | Quantize | Alt+Left / Right | Nudge by 1/16 |
+| Alt+Up / Down | Transpose +1 / -1 | Alt+Shift+Up / Down | Transpose +12 / -12 |
+| ; | Move region to playhead | Ctrl+G | Snap on / off |
+| T or Esc | Tool menu (then T, P, E or I) | | |
+
+**Zoom and view**
+
+| Key | Action | Key | Action |
+| --- | --- | --- | --- |
+| Ctrl+Left / Right | Zoom horizontal | Ctrl+Up / Down | Zoom vertical (all tracks) |
+| Ctrl+Alt+Up / Down | Zoom selected track | Ctrl+Alt+Backspace | Reset track zoom (add Shift: all tracks) |
+| Z | Zoom to fit selection or everything (again to go back) | Ctrl+Alt+Shift+Z | Zoom to fit locators |
+| Ctrl+= / Ctrl+- | Waveform zoom | Home / End | Page left / right |
+| Page Up / Down | Page up / down | ` | Catch playhead on / off |
+| I / X / P | Inspector / Mixer / Piano Roll | Ctrl+2 / Ctrl+4 | Open Mixer / Piano Roll |
+
+**Files**: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as,
+Ctrl+I import, Ctrl+Shift+I import audio, Ctrl+E export track, Ctrl+Shift+E
+export all tracks, Ctrl+Alt+E export MIDI, Ctrl+B bounce, Ctrl+, settings.
+
+With the mouse: Ctrl+wheel (or Alt+wheel) zooms around the pointer, and
+Ctrl+Shift+wheel zooms vertically. Drag the bottom edge of a track header to
+resize just that track; double-click the edge to reset it. The **W** button
+zooms waveforms (right-click to reset). Zoom in far enough and audio is drawn
+sample by sample.
+
+Differences from a Mac, because Windows owns or lacks the key:
+
+- Ctrl+Alt+Delete belongs to Windows, so track zoom reset is on Ctrl+Alt+Backspace only.
+- PC keyboards send the same code for Return and numpad Enter, so numpad Enter is Go to Beginning, not Play.
+- Go to Left / Right Locator (Logic: Control-Shift-, and .) would clash with
+  Move Locators (Ctrl+Shift+, and .). It has no key, but you can give it one
+  under Alt+K.
+- Count-in (Shift-K) is not in thinkin yet.
 
 ## Not done yet
 

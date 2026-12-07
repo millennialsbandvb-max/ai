@@ -41,6 +41,7 @@ public:
     void play();
     void stop();
     void togglePlay();
+    void pause();            // stop where the playhead is (Logic's Pause)
     void toggleRecord();
     bool isPlaying() const   { return playing.load(); }
     bool isRecording() const { return recording.load(); }

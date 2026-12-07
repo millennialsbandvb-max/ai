@@ -68,6 +68,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& cm) : commands (c
     addChildComponent (*divider);
 
     commands.registerAllCommandsForTarget (this);
+    loadKeyMappings();
     addKeyListener (commands.getKeyMappings());
     setWantsKeyboardFocus (true);
 
@@ -77,6 +78,8 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& cm) : commands (c
 
 MainComponent::~MainComponent()
 {
+    toolPalette.reset();
+    commands.getKeyMappings()->removeChangeListener (this);
     ctx.closePluginWindows (nullptr);
     pluginHost.getKnownPlugins().removeChangeListener (this);
     engine.getDeviceManager().removeChangeListener (this);
@@ -154,6 +157,8 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
     }
     else if (source == &pluginHost.getKnownPlugins())
         pluginHost.saveKnownPlugins();
+    else if (source == commands.getKeyMappings())
+        saveKeyMappings();
 }
 
 void MainComponent::timerCallback()
@@ -182,87 +187,179 @@ void MainComponent::showMessage (const juce::String& title, const juce::String& 
 
 void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
 {
-    using namespace CommandIDs;
-    c.addArray ({ newProject, openProject, saveProject, saveProjectAs, importAudio, importMidi, importAaf,
-                  importLogicFolder, importLogicPackage, exportStems, exportMidi, bounceMix, audioSettings,
-                  pluginManager, undo, redo, deleteSelection, splitAtPlayhead, selectAll, repeatRegion, muteRegion,
-                  newAudioTrack, newInstrumentTrack, deleteTrack, muteTrack, soloTrack, armTrack, play, stop, record,
-                  toggleCycle, toggleMetronome, goToStart, previousBar, nextBar, cycleToSelection, toggleInspector,
-                  toggleMixer, togglePianoRoll, zoomIn, zoomOut, toolPointer, toolPencil, toolScissors, toolEraser });
+    for (int id = CommandIDs::newProject; id <= CommandIDs::keyCommandsWindow; ++id)
+        c.add (id);
 }
 
 void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
 {
+    // Logic's default key commands, with Ctrl for Command and Alt for Option.
+    // Logic's Control key becomes Ctrl+Alt where Logic uses Command with the same key.
     using namespace CommandIDs;
+    using KP = juce::KeyPress;
     const auto cmd = juce::ModifierKeys::commandModifier;
     const auto shift = juce::ModifierKeys::shiftModifier;
     const auto alt = juce::ModifierKeys::altModifier;
     const bool hasRegions = ! ctx.selectedRegions.empty();
+    const bool hasTrack = ctx.selectedTrack() != nullptr;
+    const bool hasMarkers = ! project.markers.empty();
+    const int needRegions = hasRegions ? 0 : juce::ApplicationCommandInfo::isDisabled;
+    const int needTrack = hasTrack ? 0 : juce::ApplicationCommandInfo::isDisabled;
+    const int needMarkers = hasMarkers ? 0 : juce::ApplicationCommandInfo::isDisabled;
+    auto key = [&info] (int code, int mods = 0) { info.addDefaultKeypress (code, juce::ModifierKeys (mods)); };
+    // Punctuation with Shift can arrive as the shifted character, so register both.
+    auto shifted = [&info] (int plain, int shiftedChar, int mods)
+    {
+        info.addDefaultKeypress (plain, juce::ModifierKeys (mods | juce::ModifierKeys::shiftModifier));
+        info.addDefaultKeypress (shiftedChar, juce::ModifierKeys (mods | juce::ModifierKeys::shiftModifier));
+    };
+    auto set = [&info] (const char* name, const char* cat, int flags = 0) { info.setInfo (name, "", cat, flags); };
+    auto ticked = [] (bool b) { return b ? juce::ApplicationCommandInfo::isTicked : 0; };
 
     switch (id)
     {
-        case newProject:      info.setInfo ("New Project", "", "File", 0); info.addDefaultKeypress ('n', cmd); break;
-        case openProject:     info.setInfo ("Open...", "", "File", 0); info.addDefaultKeypress ('o', cmd); break;
-        case saveProject:     info.setInfo ("Save", "", "File", 0); info.addDefaultKeypress ('s', cmd); break;
-        case saveProjectAs:   info.setInfo ("Save As...", "", "File", 0); info.addDefaultKeypress ('s', cmd | shift); break;
-        case importAudio:     info.setInfo ("Audio Files (Stems)...", "", "File", 0); info.addDefaultKeypress ('i', cmd | shift); break;
-        case importMidi:      info.setInfo ("MIDI File...", "", "File", 0); break;
-        case importAaf:       info.setInfo ("AAF File...", "", "File", AafImport::isAvailable() ? 0 : juce::ApplicationCommandInfo::isDisabled); break;
-        case importLogicFolder: info.setInfo ("Logic Export Folder (stems + MIDI)...", "", "File", 0); break;
-        case importLogicPackage: info.setInfo ("Logic Project Package (.logicx, experimental)...", "", "File", 0); break;
-        case exportStems:     info.setInfo ("All Tracks as Audio Files (for Logic)...", "", "File", 0); info.addDefaultKeypress ('e', cmd | shift); break;
-        case exportMidi:      info.setInfo ("MIDI File...", "", "File", 0); break;
-        case bounceMix:       info.setInfo ("Bounce Project...", "", "File", 0); info.addDefaultKeypress ('b', cmd); break;
-        case audioSettings:   info.setInfo ("Audio and MIDI Settings...", "", "Settings", 0); info.addDefaultKeypress (',', cmd); break;
-        case pluginManager:   info.setInfo ("Plug-in Manager (scan VST3)...", "", "Settings", 0); break;
+        // ---- File
+        case newProject:      set ("New...", "File"); key ('n', cmd); key ('n', cmd | shift); break;
+        case openProject:     set ("Open...", "File"); key ('o', cmd); break;
+        case saveProject:     set ("Save", "File"); key ('s', cmd); break;
+        case saveProjectAs:   set ("Save As...", "File"); key ('s', cmd | shift); break;
+        case importAny:       set ("Import...", "File"); key ('i', cmd); break;
+        case importAudio:     set ("Audio File...", "File"); key ('i', cmd | shift); break;
+        case importMidi:      set ("MIDI File...", "File"); break;
+        case importAaf:       set ("AAF File...", "File", AafImport::isAvailable() ? 0 : juce::ApplicationCommandInfo::isDisabled); break;
+        case importLogicFolder: set ("Logic Export Folder (stems + MIDI)...", "File"); break;
+        case importLogicPackage: set ("Logic Project Package (.logicx, experimental)...", "File"); break;
+        case exportTrack:     set ("Track as Audio File...", "File", needTrack); key ('e', cmd); break;
+        case exportStems:     set ("All Tracks as Audio Files...", "File"); key ('e', cmd | shift); break;
+        case exportMidi:      set ("Selection as MIDI File...", "File"); key ('e', cmd | alt); break;
+        case bounceMix:       set ("Bounce Project or Section...", "File"); key ('b', cmd); break;
+        case audioSettings:   set ("Audio and MIDI Settings...", "Settings"); key (',', cmd); break;
+        case pluginManager:   set ("Plug-in Manager (scan VST3)...", "Settings"); break;
+        case keyCommandsWindow: set ("Key Commands > Edit Assignments...", "Settings"); key ('k', alt); break;
 
-        case undo:
-            info.setInfo (project.canUndo() ? "Undo " + project.undoDescription() : juce::String ("Undo"), "", "Edit",
-                          project.canUndo() ? 0 : juce::ApplicationCommandInfo::isDisabled);
-            info.addDefaultKeypress ('z', cmd);
+        // ---- Edit
+        case undo:            set ("Undo", "Edit", project.canUndo() ? 0 : juce::ApplicationCommandInfo::isDisabled); key ('z', cmd); break;
+        case redo:            set ("Redo", "Edit", project.canRedo() ? 0 : juce::ApplicationCommandInfo::isDisabled); key ('z', cmd | shift); break;
+        case cutRegions:      set ("Cut", "Edit", needRegions); key ('x', cmd); break;
+        case copyRegions:     set ("Copy", "Edit", needRegions); key ('c', cmd); break;
+        case pasteRegions:    set ("Paste", "Edit", clipboard.empty() ? juce::ApplicationCommandInfo::isDisabled : 0); key ('v', cmd); break;
+        case deleteSelection: set ("Delete", "Edit", needRegions); key (KP::backspaceKey); key (KP::deleteKey); break;
+        case selectAll:       set ("Select All", "Edit"); key ('a', cmd); break;
+        case deselectAll:     set ("Deselect All", "Edit"); key ('d', shift); break;
+        case invertSelection: set ("Invert Selection", "Edit"); key ('i', shift); break;
+        case selectInsideLocators: set ("Select All Inside Locators", "Edit"); key ('l', shift); break;
+        case selectPreviousRegion: set ("Select Previous Region", "Edit"); key (KP::leftKey); break;
+        case selectNextRegion:     set ("Select Next Region", "Edit"); key (KP::rightKey); break;
+        case togglePreviousRegion: set ("Toggle Previous Region", "Edit"); key (KP::leftKey, shift); break;
+        case toggleNextRegion:     set ("Toggle Next Region", "Edit"); key (KP::rightKey, shift); break;
+        case splitAtPlayhead: set ("Split Regions at Playhead", "Edit"); key ('t', cmd); break;
+        case splitAtLocators: set ("Split Regions at Locators", "Edit"); key ('t', cmd | alt); break;
+        case joinRegions:     set ("Join Regions", "Edit", needRegions); key ('j', cmd); break;
+        case repeatRegion:    set ("Repeat Regions...", "Edit", needRegions); key ('r', cmd); break;
+        case muteRegion:      set ("Mute/Unmute Regions", "Edit", needRegions); key ('m', cmd); break;
+        case quantizeRegions: set ("Quantize Selected Regions", "Edit", needRegions); key ('q'); break;
+        case nudgeLeft:       set ("Nudge Region Position Left", "Edit", needRegions); key (KP::leftKey, alt); break;
+        case nudgeRight:      set ("Nudge Region Position Right", "Edit", needRegions); key (KP::rightKey, alt); break;
+        case transposeUp:     set ("Transpose Region +1 Semitone", "Edit", needRegions); key (KP::upKey, alt); break;
+        case transposeDown:   set ("Transpose Region -1 Semitone", "Edit", needRegions); key (KP::downKey, alt); break;
+        case transposeOctaveUp:   set ("Transpose Region +12 Semitones", "Edit", needRegions); key (KP::upKey, alt | shift); break;
+        case transposeOctaveDown: set ("Transpose Region -12 Semitones", "Edit", needRegions); key (KP::downKey, alt | shift); break;
+        case moveRegionToPlayhead: set ("Move Region to Playhead Position (Pickup Clock)", "Edit", needRegions); key (';'); break;
+        case toggleSnap:      set ("Snap to Grid", "Edit", ticked (ctx.snapBeats > 0.0)); key ('g', cmd); break;
+        case showToolMenu:    set ("Show Tool Menu", "Tools"); key ('t'); key (KP::escapeKey); break;
+        case toolPointer:     set ("Pointer Tool", "Tools", ticked (ctx.tool == EditorContext::Tool::pointer)); break;
+        case toolPencil:      set ("Pencil Tool", "Tools", ticked (ctx.tool == EditorContext::Tool::pencil)); break;
+        case toolScissors:    set ("Scissors Tool", "Tools", ticked (ctx.tool == EditorContext::Tool::scissors)); break;
+        case toolEraser:      set ("Eraser Tool", "Tools", ticked (ctx.tool == EditorContext::Tool::eraser)); break;
+
+        // ---- Track
+        case newAudioTrack:      set ("New Audio Track", "Track"); key ('a', cmd | alt); break;
+        case newInstrumentTrack: set ("New Software Instrument Track", "Track"); key ('s', cmd | alt); break;
+        case duplicateTrack:     set ("New Track With Duplicate Settings", "Track", needTrack); key ('d', cmd); break;
+        case duplicateTrackWithContent: set ("New Track With Duplicate Settings and Content", "Track", needTrack); key ('d', cmd | alt | shift); break;
+        case deleteTrack:        set ("Delete Track", "Track", needTrack); key (KP::backspaceKey, cmd); key (KP::deleteKey, cmd); break;
+        case renameTrack:        set ("Rename Track", "Track", needTrack); key (KP::returnKey, shift); break;
+        case selectPreviousTrack: set ("Select Previous Track", "Track"); key (KP::upKey); break;
+        case selectNextTrack:     set ("Select Next Track", "Track"); key (KP::downKey); break;
+        case muteTrack:          set ("Toggle Track Mute", "Track"); key ('m'); break;
+        case soloTrack:          set ("Toggle Track Solo", "Track"); key ('s'); break;
+        case armTrack:           set ("Toggle Track Record Enable", "Track"); key ('r', cmd | alt); break;
+        case monitorTrack:       set ("Toggle Input Monitoring", "Track"); key ('i', cmd | alt); break;
+        case clearSolo:          set ("Clear Solo", "Track"); key ('s', alt); break;
+        case muteOffAll:         set ("Mute Off for All", "Track"); key ('m', cmd | shift); break;
+
+        // ---- Navigate (transport)
+        case play:            set ("Play or Stop", "Navigate"); key (KP::spaceKey); break;
+        case playFromSelection: set ("Play from Selection", "Navigate"); key (KP::spaceKey, shift); break;
+        case stop:            set ("Stop", "Navigate"); key (KP::numberPad0); break;
+        case pause:           set ("Pause", "Navigate"); key (KP::numberPadDecimalPoint); break;
+        case previousBar:     set ("Rewind", "Navigate"); key (','); break;
+        case nextBar:         set ("Forward", "Navigate"); key ('.'); break;
+        case fastRewind:      set ("Fast Rewind", "Navigate"); shifted (',', '<', 0); break;
+        case fastForward:     set ("Fast Forward", "Navigate"); shifted ('.', '>', 0); break;
+        case goToStart:       set ("Go to Beginning", "Navigate"); key (KP::returnKey); break;
+        case goToEndOfLastRegion: set ("Go to End of Last Region", "Navigate"); key (KP::returnKey, alt); break;
+        case goToPosition:    set ("Go to Position...", "Navigate"); key ('/'); break;
+        case goToLeftLocator: set ("Go to Left Locator", "Navigate"); break;
+        case goToRightLocator: set ("Go to Right Locator", "Navigate"); break;
+        case goToSelectionStart: set ("Go to Selection Start", "Navigate", needRegions); key (KP::homeKey, cmd); break;
+        case goToSelectionEnd:   set ("Go to Selection End", "Navigate", needRegions); key (KP::endKey, cmd); break;
+        case toggleCycle:     set ("Cycle", "Navigate", ticked (project.cycleEnabled)); key ('c'); break;
+        case cycleToSelection: set ("Set Locators by Regions and Enable Cycle", "Navigate", needRegions); key ('u', cmd); break;
+        case roundedCycleToSelection: set ("Set Rounded Locators by Regions and Enable Cycle", "Navigate", needRegions); key ('u'); break;
+        case moveLocatorsForward:  set ("Move Locators Forward by Cycle Length", "Navigate"); shifted ('.', '>', cmd); break;
+        case moveLocatorsBackward: set ("Move Locators Backwards by Cycle Length", "Navigate"); shifted (',', '<', cmd); break;
+        case doubleCycle:     set ("Double Cycle Length", "Navigate"); shifted ('.', '>', cmd | alt); break;
+        case halveCycle:      set ("Halve Cycle Length", "Navigate"); shifted (',', '<', cmd | alt); break;
+
+        // ---- Markers
+        case createMarker:    set ("Create Marker", "Navigate"); key ('\'', alt); break;
+        case deleteMarker:    set ("Delete Marker", "Navigate", needMarkers); key (KP::backspaceKey, alt); key (KP::deleteKey, alt); break;
+        case renameMarker:    set ("Rename Marker", "Navigate", needMarkers); shifted ('\'', '"', 0); break;
+        case previousMarker:  set ("Go to Previous Marker and Set Locators", "Navigate", needMarkers); key (',', alt); break;
+        case nextMarker:      set ("Go to Next Marker and Set Locators", "Navigate", needMarkers); key ('.', alt); break;
+        case setLocatorsByMarker: set ("Set Locators by Marker and Enable Cycle", "Navigate", needMarkers); key ('c', cmd | alt); break;
+        case setLocatorsByPreviousMarker: set ("Set Locators by Previous Marker and Enable Cycle", "Navigate", needMarkers); key (',', cmd | alt); break;
+        case setLocatorsByNextMarker:     set ("Set Locators by Next Marker and Enable Cycle", "Navigate", needMarkers); key ('.', cmd | alt); break;
+        case goToMarkerNumber: set ("Go to Marker Number...", "Navigate", needMarkers); key ('/', alt); break;
+        case goToMarker1: case goToMarker2: case goToMarker3: case goToMarker4: case goToMarker5:
+        case goToMarker6: case goToMarker7: case goToMarker8: case goToMarker9:
+        {
+            const int n = id - goToMarker1 + 1;
+            info.setInfo ("Go to Marker Number " + juce::String (n), "", "Navigate", 0);
+            key (KP::numberPad0 + n);
             break;
-        case redo:
-            info.setInfo ("Redo", "", "Edit", project.canRedo() ? 0 : juce::ApplicationCommandInfo::isDisabled);
-            info.addDefaultKeypress ('z', cmd | shift);
-            info.addDefaultKeypress ('y', cmd);
-            break;
-        case deleteSelection:
-            info.setInfo ("Delete", "", "Edit", hasRegions ? 0 : juce::ApplicationCommandInfo::isDisabled);
-            info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
-            info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
-            break;
-        case splitAtPlayhead: info.setInfo ("Split Regions at Playhead", "", "Edit", 0); info.addDefaultKeypress ('t', cmd); break;
-        case selectAll:       info.setInfo ("Select All", "", "Edit", 0); info.addDefaultKeypress ('a', cmd); break;
-        case repeatRegion:    info.setInfo ("Repeat Regions", "", "Edit", hasRegions ? 0 : juce::ApplicationCommandInfo::isDisabled); info.addDefaultKeypress ('r', cmd); break;
-        case muteRegion:      info.setInfo ("Mute/Unmute Regions", "", "Edit", hasRegions ? 0 : juce::ApplicationCommandInfo::isDisabled); info.addDefaultKeypress ('m', cmd); break;
+        }
 
-        case newAudioTrack:      info.setInfo ("New Audio Track", "", "Track", 0); info.addDefaultKeypress ('a', cmd | alt); break;
-        case newInstrumentTrack: info.setInfo ("New Software Instrument Track", "", "Track", 0); info.addDefaultKeypress ('s', cmd | alt); break;
-        case deleteTrack:        info.setInfo ("Delete Track", "", "Track", ctx.selectedTrack() != nullptr ? 0 : juce::ApplicationCommandInfo::isDisabled); info.addDefaultKeypress (juce::KeyPress::deleteKey, cmd); break;
-        case muteTrack:          info.setInfo ("Mute Track", "", "Track", 0); info.addDefaultKeypress ('m', 0); break;
-        case soloTrack:          info.setInfo ("Solo Track", "", "Track", 0); info.addDefaultKeypress ('s', 0); break;
-        case armTrack:           info.setInfo ("Record Enable Track", "", "Track", 0); info.addDefaultKeypress ('r', alt); break;
+        // ---- Record
+        case record:          set ("Record", "Record"); key ('r'); break;
+        case recordToggle:    set ("Record/Record Toggle", "Record"); key (KP::numberPadMultiply); break;
+        case toggleMetronome: set ("Metronome Click", "Record", ticked (engine.isMetronomeOn())); key ('k'); break;
 
-        case play:   info.setInfo ("Play/Stop", "", "Transport", 0); info.addDefaultKeypress (juce::KeyPress::spaceKey, 0); break;
-        case stop:   info.setInfo ("Stop", "", "Transport", 0); info.addDefaultKeypress (juce::KeyPress::numberPad0, 0); break;
-        case record: info.setInfo ("Record", "", "Transport", 0); info.addDefaultKeypress ('r', 0); break;
-        case toggleCycle:     info.setInfo ("Cycle", "", "Transport", project.cycleEnabled ? juce::ApplicationCommandInfo::isTicked : 0); info.addDefaultKeypress ('c', 0); break;
-        case toggleMetronome: info.setInfo ("Metronome", "", "Transport", engine.isMetronomeOn() ? juce::ApplicationCommandInfo::isTicked : 0); info.addDefaultKeypress ('k', 0); break;
-        case goToStart:       info.setInfo ("Go to Beginning", "", "Transport", 0); info.addDefaultKeypress (juce::KeyPress::returnKey, 0); info.addDefaultKeypress (juce::KeyPress::homeKey, 0); break;
-        case previousBar:     info.setInfo ("Rewind One Bar", "", "Transport", 0); info.addDefaultKeypress (',', 0); break;
-        case nextBar:         info.setInfo ("Forward One Bar", "", "Transport", 0); info.addDefaultKeypress ('.', 0); break;
-        case cycleToSelection: info.setInfo ("Set Cycle to Selected Regions", "", "Transport", hasRegions ? 0 : juce::ApplicationCommandInfo::isDisabled); info.addDefaultKeypress ('u', cmd); break;
-
-        case toggleInspector: info.setInfo ("Inspector", "", "View", inspectorVisible ? juce::ApplicationCommandInfo::isTicked : 0); info.addDefaultKeypress ('i', 0); break;
-        case toggleMixer:     info.setInfo ("Mixer", "", "View", bottom == BottomPane::mixer ? juce::ApplicationCommandInfo::isTicked : 0); info.addDefaultKeypress ('x', 0); break;
-        case togglePianoRoll: info.setInfo ("Piano Roll", "", "View", bottom == BottomPane::pianoRoll ? juce::ApplicationCommandInfo::isTicked : 0); info.addDefaultKeypress ('p', 0); break;
-        case zoomIn:  info.setInfo ("Zoom In", "", "View", 0); info.addDefaultKeypress (juce::KeyPress::rightKey, cmd); break;
-        case zoomOut: info.setInfo ("Zoom Out", "", "View", 0); info.addDefaultKeypress (juce::KeyPress::leftKey, cmd); break;
-
-        case toolPointer:  info.setInfo ("Pointer Tool", "", "Tools", ctx.tool == EditorContext::Tool::pointer ? juce::ApplicationCommandInfo::isTicked : 0); info.addDefaultKeypress (juce::KeyPress::escapeKey, 0); break;
-        case toolPencil:   info.setInfo ("Pencil Tool", "", "Tools", ctx.tool == EditorContext::Tool::pencil ? juce::ApplicationCommandInfo::isTicked : 0); break;
-        case toolScissors: info.setInfo ("Scissors Tool", "", "Tools", ctx.tool == EditorContext::Tool::scissors ? juce::ApplicationCommandInfo::isTicked : 0); break;
-        case toolEraser:   info.setInfo ("Eraser Tool", "", "Tools", ctx.tool == EditorContext::Tool::eraser ? juce::ApplicationCommandInfo::isTicked : 0); break;
+        // ---- View
+        case toggleInspector: set ("Show Inspector", "View", ticked (inspectorVisible)); key ('i'); break;
+        case toggleMixer:     set ("Show Mixer", "View", ticked (bottom == BottomPane::mixer)); key ('x'); break;
+        case togglePianoRoll: set ("Show Piano Roll", "View", ticked (bottom == BottomPane::pianoRoll)); key ('p'); break;
+        case openMixer:       set ("Open Mixer", "View"); key ('2', cmd); break;
+        case openPianoRoll:   set ("Open Piano Roll", "View"); key ('4', cmd); break;
+        case zoomIn:          set ("Zoom Horizontal In", "View"); key (KP::rightKey, cmd); break;
+        case zoomOut:         set ("Zoom Horizontal Out", "View"); key (KP::leftKey, cmd); break;
+        case zoomVerticalIn:  set ("Zoom Vertical In", "View"); key (KP::downKey, cmd); break;
+        case zoomVerticalOut: set ("Zoom Vertical Out", "View"); key (KP::upKey, cmd); break;
+        case trackZoomIn:     set ("Individual Track Zoom In", "View", needTrack); key (KP::downKey, cmd | alt); break;
+        case trackZoomOut:    set ("Individual Track Zoom Out", "View", needTrack); key (KP::upKey, cmd | alt); break;
+        // Ctrl+Alt+Delete belongs to Windows, so only Backspace (the Mac's Delete key).
+        case trackZoomReset:  set ("Reset Individual Track Zoom", "View", needTrack); key (KP::backspaceKey, cmd | alt); break;
+        case trackZoomResetAll: set ("Individual Track Zoom Reset for All Tracks", "View"); key (KP::backspaceKey, cmd | alt | shift); break;
+        case zoomToFit:       set ("Toggle Zoom to Fit Selection or All Contents", "View"); key ('z'); break;
+        case zoomToFitLocators: set ("Zoom to Fit Locators", "View"); key ('z', cmd | alt | shift); break;
+        case waveformZoomIn:  set ("Waveform Vertical Zoom In", "View"); key ('=', cmd); key ('+', cmd); key (KP::numberPadAdd, cmd); break;
+        case waveformZoomOut: set ("Waveform Vertical Zoom Out", "View"); key ('-', cmd); key (KP::numberPadSubtract, cmd); break;
+        case pageLeft:        set ("Page Left", "View"); key (KP::homeKey); break;
+        case pageRight:       set ("Page Right", "View"); key (KP::endKey); break;
+        case pageUp:          set ("Page Up", "View"); key (KP::pageUpKey); break;
+        case pageDown:        set ("Page Down", "View"); key (KP::pageDownKey); break;
+        case catchPlayhead:   set ("Catch Playhead Position", "View", ticked (ctx.catchPlayhead)); key ('`'); break;
         default: break;
     }
 }
@@ -270,105 +367,355 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 bool MainComponent::perform (const InvocationInfo& info)
 {
     using namespace CommandIDs;
+    const double bpb = project.beatsPerBar();
     switch (info.commandID)
     {
         case newProject:     createNewProject(); break;
         case openProject:    chooseAndOpen(); break;
         case saveProject:    saveDocument (false); break;
         case saveProjectAs:  saveDocument (true); break;
-        case importAudio: case importMidi: case importAaf: case importLogicFolder: case importLogicPackage:
+        case importAny: case importAudio: case importMidi: case importAaf: case importLogicFolder: case importLogicPackage:
             chooseAndImport (info.commandID);
             break;
+        case exportTrack:    doExportTrack(); break;
         case exportStems:    doExportStems(); break;
         case exportMidi:     doExportMidi(); break;
         case bounceMix:      doBounceMix(); break;
         case audioSettings:  showAudioSettings(); break;
         case pluginManager:  showPluginManager(); break;
+        case keyCommandsWindow: showKeyCommandEditor(); break;
 
         case undo: if (project.undo()) ctx.clearRegionSelection(); break;
         case redo: if (project.redo()) ctx.clearRegionSelection(); break;
+        case cutRegions:   copySelectedRegions(); deleteSelectedRegions(); break;
+        case copyRegions:  copySelectedRegions(); break;
+        case pasteRegions: pasteRegionsAtPlayhead(); break;
         case deleteSelection: deleteSelectedRegions(); break;
-        case splitAtPlayhead: splitRegionsAtPlayhead(); break;
-        case selectAll:
-            ctx.selectedRegions.clear();
+        case selectAll: case deselectAll: case invertSelection: case selectInsideLocators:
+        {
+            std::set<juce::String> next;
             for (auto& t : project.tracks)
                 for (auto& r : t->regions)
-                    ctx.selectedRegions.insert (r.id);
+                {
+                    const bool on = ctx.selectedRegions.count (r.id) > 0;
+                    const bool inside = r.startBeat < project.cycleEndBeat && r.endBeat() > project.cycleStartBeat;
+                    if (info.commandID == selectAll || (info.commandID == invertSelection && ! on)
+                        || (info.commandID == selectInsideLocators && inside))
+                        next.insert (r.id);
+                }
+            ctx.selectedRegions = next;
             ctx.sendChangeMessage();
             break;
-        case repeatRegion: repeatSelection(); break;
+        }
+        case selectPreviousRegion: stepRegionSelection (-1, false); break;
+        case selectNextRegion:     stepRegionSelection (1, false); break;
+        case togglePreviousRegion: stepRegionSelection (-1, true); break;
+        case toggleNextRegion:     stepRegionSelection (1, true); break;
+        case splitAtPlayhead: splitRegionsAt ({ engine.getPositionBeats() }); break;
+        case splitAtLocators: splitRegionsAt ({ project.cycleStartBeat, project.cycleEndBeat }); break;
+        case joinRegions:     joinSelectedRegions(); break;
+        case repeatRegion:    repeatSelection(); break;
         case muteRegion:
+            editSelectedRegions ("Mute Regions", [] (Track&, Region& r) { r.muted = ! r.muted; });
+            break;
+        case quantizeRegions:
         {
-            project.beginEdit ("Mute Regions");
-            for (auto& id : ctx.selectedRegions)
-                if (auto* r = project.findRegion (id))
-                    r->muted = ! r->muted;
-            project.changed (true);
+            const double grid = ctx.snapBeats > 0.0 ? juce::jmin (ctx.snapBeats, 1.0) : 0.25;
+            editSelectedRegions ("Quantize", [grid] (Track&, Region& r)
+            {
+                for (auto& n : r.notes)   // to the grid in project time, as Logic does
+                    n.startBeat = juce::jmax (0.0, std::round ((r.startBeat + n.startBeat) / grid) * grid - r.startBeat);
+            });
             break;
         }
+        case nudgeLeft: case nudgeRight:
+        {
+            const double nudge = (info.commandID == nudgeLeft ? -1.0 : 1.0) * 0.25;   // Logic's default: one division
+            editSelectedRegions ("Nudge", [nudge] (Track&, Region& r) { r.startBeat = juce::jmax (0.0, r.startBeat + nudge); });
+            break;
+        }
+        case transposeUp: case transposeDown: case transposeOctaveUp: case transposeOctaveDown:
+        {
+            const int step = info.commandID == transposeUp ? 1 : info.commandID == transposeDown ? -1
+                           : info.commandID == transposeOctaveUp ? 12 : -12;
+            editSelectedRegions ("Transpose", [step] (Track&, Region& r)
+            {
+                for (auto& n : r.notes)
+                    n.note = juce::jlimit (0, 127, n.note + step);
+            });
+            break;
+        }
+        case moveRegionToPlayhead:
+        {
+            const double now = engine.getPositionBeats();
+            double first = 1e12;
+            for (auto& id : ctx.selectedRegions)
+                if (auto* r = project.findRegion (id))
+                    first = juce::jmin (first, r->startBeat);
+            editSelectedRegions ("Pickup Clock", [now, first] (Track&, Region& r) { r.startBeat += now - first; });
+            break;
+        }
+        case toggleSnap:
+            if (ctx.snapBeats > 0.0) { ctx.snapBeforeOff = ctx.snapBeats; ctx.snapBeats = 0.0; }
+            else ctx.snapBeats = ctx.snapBeforeOff > 0.0 ? ctx.snapBeforeOff : 1.0;
+            ctx.sendChangeMessage();
+            break;
+        case showToolMenu: showToolPalette(); break;
+        case toolPointer:  ctx.tool = EditorContext::Tool::pointer; ctx.sendChangeMessage(); break;
+        case toolPencil:   ctx.tool = EditorContext::Tool::pencil; ctx.sendChangeMessage(); break;
+        case toolScissors: ctx.tool = EditorContext::Tool::scissors; ctx.sendChangeMessage(); break;
+        case toolEraser:   ctx.tool = EditorContext::Tool::eraser; ctx.sendChangeMessage(); break;
 
         case newAudioTrack:      addTrack (Track::Type::audio); break;
         case newInstrumentTrack: addTrack (Track::Type::instrument); break;
+        case duplicateTrack:            duplicateSelectedTrack (false); break;
+        case duplicateTrackWithContent: duplicateSelectedTrack (true); break;
         case deleteTrack:
-            if (auto* t = ctx.selectedTrack())
+            if (auto* t = ctx.selectedTrack(); t != nullptr && t->type != Track::Type::aux)
             {
+                const int index = project.indexOf (t);
                 project.beginEdit ("Delete Track");
                 ctx.closeWindowsForTrack (*t);
                 project.removeTrack (t->id);
-                ctx.selectTrack (nullptr);
+                ctx.selectTrack (project.tracks.empty() ? nullptr
+                                 : project.tracks[(size_t) juce::jlimit (0, (int) project.tracks.size() - 1, index)].get());
                 project.changed (true);
             }
             break;
-        case muteTrack: case soloTrack: case armTrack:
+        case renameTrack:
             if (auto* t = ctx.selectedTrack())
             {
-                auto& v = info.commandID == muteTrack ? t->mute : (info.commandID == soloTrack ? t->solo : t->armed);
+                const auto trackId = t->id;
+                askForText ("Rename Track", "Name", t->name, [this, trackId] (const juce::String& name)
+                {
+                    if (auto* tr = project.findTrack (trackId); tr != nullptr && name.isNotEmpty())
+                    {
+                        project.beginEdit ("Rename Track");
+                        tr->name = name;
+                        project.changed (true);
+                    }
+                });
+            }
+            break;
+        case selectPreviousTrack: case selectNextTrack:
+        {
+            const int n = (int) project.tracks.size();
+            if (n == 0) break;
+            int i = project.indexOf (ctx.selectedTrack());
+            i = i < 0 ? 0 : juce::jlimit (0, n - 1, i + (info.commandID == selectNextTrack ? 1 : -1));
+            ctx.selectedRegions.clear();
+            ctx.selectTrack (project.tracks[(size_t) i].get());
+            tracksArea->ensureTrackVisible (i);
+            break;
+        }
+        case muteTrack: case soloTrack: case armTrack: case monitorTrack:
+            if (auto* t = ctx.selectedTrack())
+            {
+                auto& v = info.commandID == muteTrack ? t->mute : info.commandID == soloTrack ? t->solo
+                        : info.commandID == armTrack ? t->armed : t->monitor;
                 v = ! v;
                 project.changed (false);
             }
             break;
+        case clearSolo:
+        {
+            // Logic's Clear/Recall Solo: clears every solo, and brings them back when pressed again.
+            bool any = false;
+            for (auto* list : { &project.tracks, &project.auxes })
+                for (auto& t : *list)
+                    any = any || t->solo;
+            if (any)
+            {
+                recalledSolo.clear();
+                for (auto* list : { &project.tracks, &project.auxes })
+                    for (auto& t : *list)
+                        if (std::exchange (t->solo, false))
+                            recalledSolo.push_back (t->id);
+            }
+            else
+            {
+                for (auto& trackId : recalledSolo)
+                    if (auto* t = project.findTrack (trackId))
+                        t->solo = true;
+                recalledSolo.clear();
+            }
+            project.changed (false);
+            break;
+        }
+        case muteOffAll:
+            for (auto* list : { &project.tracks, &project.auxes })
+                for (auto& t : *list)
+                    t->mute = false;
+            project.changed (false);
+            break;
 
         case play:   engine.togglePlay(); break;
+        case playFromSelection:
+        {
+            double s = 0.0, e = 0.0;
+            if (selectionRange (s, e))
+                engine.setPositionBeats (s);
+            engine.play();
+            break;
+        }
         case stop:   engine.stop(); break;
-        case record:
+        case pause:
+            if (engine.isPlaying()) engine.pause(); else engine.play();
+            break;
+        case record: case recordToggle:
             if (! engine.isRecording() && engine.getDeviceManager().getCurrentAudioDevice() == nullptr)
                 showMessage ("Record", "No audio device is open. Choose one in Settings > Audio and MIDI Settings.");
             engine.toggleRecord();
             break;
         case toggleCycle:     project.cycleEnabled = ! project.cycleEnabled; project.changed (true); break;
         case toggleMetronome: engine.setMetronome (! engine.isMetronomeOn()); break;
-        case goToStart:       engine.setPositionBeats (0.0); tracksArea->scrollToShowPlayhead(); break;
+        case goToStart:       moveTo (0.0); break;
+        case goToEndOfLastRegion: moveTo (project.endBeat()); break;
         case previousBar:     moveBars (-1); break;
         case nextBar:         moveBars (1); break;
-        case cycleToSelection:
+        case fastRewind:      moveBars (-8); break;
+        case fastForward:     moveBars (8); break;
+        case goToLeftLocator:  moveTo (project.cycleStartBeat); break;
+        case goToRightLocator: moveTo (project.cycleEndBeat); break;
+        case goToSelectionStart: case goToSelectionEnd:
         {
-            double s = 1e12, e = 0.0;
-            for (auto& id : ctx.selectedRegions)
-                if (auto* r = project.findRegion (id))
-                {
-                    s = juce::jmin (s, r->startBeat);
-                    e = juce::jmax (e, r->endBeat());
-                }
-            if (e > s)
+            double s = 0.0, e = 0.0;
+            if (selectionRange (s, e))
+                moveTo (info.commandID == goToSelectionStart ? s : e);
+            break;
+        }
+        case goToPosition:
+            askForText ("Go to Position", "Bar Beat Division Tick", project.formatPosition (engine.getPositionBeats()),
+                        [this] (const juce::String& text)
             {
-                project.cycleStartBeat = s;
-                project.cycleEndBeat = e;
-                project.cycleEnabled = true;
-                project.changed (true);
+                auto parts = juce::StringArray::fromTokens (text.replaceCharacters (".:", "  "), " ", "");
+                parts.removeEmptyStrings();
+                if (parts.isEmpty())
+                    return;
+                const double beatLen = 4.0 / project.timeSigDenominator;
+                double beat = (juce::jmax (1, parts[0].getIntValue()) - 1) * project.beatsPerBar();
+                if (parts.size() > 1) beat += (juce::jmax (1, parts[1].getIntValue()) - 1) * beatLen;
+                if (parts.size() > 2) beat += (juce::jmax (1, parts[2].getIntValue()) - 1) * 0.25;
+                if (parts.size() > 3) beat += (juce::jmax (1, parts[3].getIntValue()) - 1) * 0.25 / 240.0;
+                moveTo (beat);
+            });
+            break;
+        case cycleToSelection: case roundedCycleToSelection:
+        {
+            double s = 0.0, e = 0.0;
+            if (selectionRange (s, e))
+            {
+                if (info.commandID == roundedCycleToSelection)
+                {
+                    s = std::floor (s / bpb + 1e-6) * bpb;
+                    e = juce::jmax (s + bpb, std::ceil (e / bpb - 1e-6) * bpb);
+                }
+                setLocators (s, e);
             }
             break;
         }
+        case moveLocatorsForward: case moveLocatorsBackward:
+        {
+            const double len = project.cycleEndBeat - project.cycleStartBeat;
+            const double d = info.commandID == moveLocatorsForward ? len : -juce::jmin (len, project.cycleStartBeat);
+            setLocators (project.cycleStartBeat + d, project.cycleEndBeat + d, false);
+            break;
+        }
+        case doubleCycle: setLocators (project.cycleStartBeat, project.cycleStartBeat + 2.0 * (project.cycleEndBeat - project.cycleStartBeat), false); break;
+        case halveCycle:  setLocators (project.cycleStartBeat, project.cycleStartBeat + 0.5 * (project.cycleEndBeat - project.cycleStartBeat), false); break;
+
+        case createMarker:
+        {
+            const double beat = std::round (engine.getPositionBeats() / bpb) * bpb;   // Logic rounds to the bar
+            for (auto& m : project.markers)
+                if (std::abs (m.beat - beat) < 1e-6)
+                    return true;
+            project.markers.push_back ({ beat, "Marker " + juce::String ((int) project.markers.size() + 1) });
+            std::sort (project.markers.begin(), project.markers.end(), [] (auto& a, auto& b) { return a.beat < b.beat; });
+            project.changed (false);
+            repaint();
+            break;
+        }
+        case deleteMarker:
+            if (const int i = markerAt (engine.getPositionBeats()); i >= 0)
+            {
+                project.markers.erase (project.markers.begin() + i);
+                project.changed (false);
+                repaint();
+            }
+            break;
+        case renameMarker:
+            if (const int i = markerAt (engine.getPositionBeats()); i >= 0)
+                askForText ("Rename Marker", "Name", project.markers[(size_t) i].name, [this, i] (const juce::String& name)
+                {
+                    if (i < (int) project.markers.size())
+                    {
+                        project.markers[(size_t) i].name = name;
+                        project.changed (false);
+                        repaint();
+                    }
+                });
+            break;
+        case previousMarker: case nextMarker:
+        case setLocatorsByPreviousMarker: case setLocatorsByNextMarker:
+        {
+            const bool forward = info.commandID == nextMarker || info.commandID == setLocatorsByNextMarker;
+            const double now = engine.getPositionBeats();
+            int target = -1;   // markers are kept in time order
+            for (int i = 0; i < (int) project.markers.size(); ++i)
+            {
+                const double b = project.markers[(size_t) i].beat;
+                if (forward && b > now + 1e-6) { target = i; break; }
+                if (! forward && b < now - 1e-6) target = i;
+            }
+            if (target >= 0)
+                goToMarker (target, true, info.commandID == setLocatorsByPreviousMarker || info.commandID == setLocatorsByNextMarker);
+            break;
+        }
+        case setLocatorsByMarker:
+            if (const int i = markerAt (engine.getPositionBeats()); i >= 0)
+                goToMarker (i, true, true);
+            break;
+        case goToMarkerNumber:
+            askForText ("Go to Marker Number", "Marker number", "1", [this] (const juce::String& text)
+            {
+                const int n = text.getIntValue();
+                if (n >= 1 && n <= (int) project.markers.size())
+                    goToMarker (n - 1, false, false);
+            });
+            break;
+        case goToMarker1: case goToMarker2: case goToMarker3: case goToMarker4: case goToMarker5:
+        case goToMarker6: case goToMarker7: case goToMarker8: case goToMarker9:
+            if (const int i = info.commandID - goToMarker1; i < (int) project.markers.size())
+                goToMarker (i, false, false);
+            break;
 
         case toggleInspector: showInspector (! inspectorVisible); break;
         case toggleMixer:     showBottomPane (bottom == BottomPane::mixer ? BottomPane::none : BottomPane::mixer); break;
         case togglePianoRoll: showBottomPane (bottom == BottomPane::pianoRoll ? BottomPane::none : BottomPane::pianoRoll); break;
+        case openMixer:       showBottomPane (BottomPane::mixer); break;
+        case openPianoRoll:   showBottomPane (BottomPane::pianoRoll); break;
         case zoomIn:  tracksArea->zoom (1.4); break;
         case zoomOut: tracksArea->zoom (1.0 / 1.4); break;
-
-        case toolPointer:  ctx.tool = EditorContext::Tool::pointer; ctx.sendChangeMessage(); break;
-        case toolPencil:   ctx.tool = EditorContext::Tool::pencil; ctx.sendChangeMessage(); break;
-        case toolScissors: ctx.tool = EditorContext::Tool::scissors; ctx.sendChangeMessage(); break;
-        case toolEraser:   ctx.tool = EditorContext::Tool::eraser; ctx.sendChangeMessage(); break;
+        case zoomVerticalIn:  tracksArea->zoomVertical (1.25); break;
+        case zoomVerticalOut: tracksArea->zoomVertical (1.0 / 1.25); break;
+        case trackZoomIn:  if (auto* t = ctx.selectedTrack()) tracksArea->zoomTrack (*t, 1.25); break;
+        case trackZoomOut: if (auto* t = ctx.selectedTrack()) tracksArea->zoomTrack (*t, 1.0 / 1.25); break;
+        case trackZoomReset: if (auto* t = ctx.selectedTrack()) tracksArea->resetTrackZoom (t); break;
+        case trackZoomResetAll: tracksArea->resetTrackZoom (nullptr); break;
+        case zoomToFit:          tracksArea->toggleZoomToFit(); break;
+        case zoomToFitLocators:  tracksArea->zoomToFitLocators(); break;
+        case waveformZoomIn:  tracksArea->zoomWaveform (1.41421356); break;
+        case waveformZoomOut: tracksArea->zoomWaveform (1.0 / 1.41421356); break;
+        case pageLeft:  tracksArea->page (-1, 0); break;
+        case pageRight: tracksArea->page (1, 0); break;
+        case pageUp:    tracksArea->page (0, -1); break;
+        case pageDown:  tracksArea->page (0, 1); break;
+        case catchPlayhead:
+            ctx.catchPlayhead = ! ctx.catchPlayhead;
+            if (ctx.catchPlayhead)
+                tracksArea->scrollToShowPlayhead();
+            break;
         default: return false;
     }
     commands.commandStatusChanged();
@@ -388,43 +735,77 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
     using namespace CommandIDs;
     juce::PopupMenu m;
     auto add = [&m, this] (std::initializer_list<int> ids) { for (int id : ids) m.addCommandItem (&commands, id); };
+    auto sub = [this] (std::initializer_list<int> ids)
+    {
+        juce::PopupMenu s;
+        for (int id : ids)
+            s.addCommandItem (&commands, id);
+        return s;
+    };
     switch (index)
     {
         case 0:
-        {
             add ({ newProject, openProject });
             m.addSeparator();
             add ({ saveProject, saveProjectAs });
             m.addSeparator();
-            juce::PopupMenu import, exportMenu;
-            for (int id : { importAudio, importMidi, importAaf, importLogicFolder, importLogicPackage })
-                import.addCommandItem (&commands, id);
-            for (int id : { exportStems, exportMidi })
-                exportMenu.addCommandItem (&commands, id);
-            m.addSubMenu ("Import", import);
-            m.addSubMenu ("Export", exportMenu);
+            add ({ importAny });
+            m.addSubMenu ("Import", sub ({ importAudio, importMidi, importAaf, importLogicFolder, importLogicPackage }));
+            m.addSubMenu ("Export", sub ({ exportTrack, exportStems, exportMidi }));
             add ({ bounceMix });
             m.addSeparator();
             m.addCommandItem (&commands, juce::StandardApplicationCommandIDs::quit);
             break;
-        }
         case 1:
             add ({ undo, redo });
             m.addSeparator();
-            add ({ selectAll, deleteSelection });
+            add ({ cutRegions, copyRegions, pasteRegions, deleteSelection });
             m.addSeparator();
-            add ({ splitAtPlayhead, repeatRegion, muteRegion });
+            m.addSubMenu ("Select", sub ({ selectAll, deselectAll, invertSelection, selectInsideLocators,
+                                           selectPreviousRegion, selectNextRegion }));
             m.addSeparator();
-            add ({ toolPointer, toolPencil, toolScissors, toolEraser });
+            add ({ splitAtPlayhead, splitAtLocators, joinRegions, repeatRegion, muteRegion });
+            m.addSubMenu ("Move", sub ({ nudgeLeft, nudgeRight, moveRegionToPlayhead }));
+            m.addSubMenu ("Transpose", sub ({ transposeUp, transposeDown, transposeOctaveUp, transposeOctaveDown }));
+            add ({ quantizeRegions });
+            m.addSeparator();
+            add ({ toggleSnap, showToolMenu });
+            m.addSubMenu ("Tools", sub ({ toolPointer, toolPencil, toolScissors, toolEraser }));
             break;
-        case 2: add ({ newAudioTrack, newInstrumentTrack, deleteTrack }); m.addSeparator(); add ({ muteTrack, soloTrack, armTrack }); break;
-        case 3: add ({ play, stop, goToStart, previousBar, nextBar }); m.addSeparator(); add ({ toggleCycle, cycleToSelection }); break;
-        case 4: add ({ record, toggleMetronome }); break;
-        case 5: add ({ toggleInspector, toggleMixer, togglePianoRoll }); m.addSeparator(); add ({ zoomIn, zoomOut }); break;
-        case 6: add ({ audioSettings, pluginManager }); break;
+        case 2:
+            add ({ newAudioTrack, newInstrumentTrack, duplicateTrack, duplicateTrackWithContent, deleteTrack, renameTrack });
+            m.addSeparator();
+            add ({ selectPreviousTrack, selectNextTrack });
+            m.addSeparator();
+            add ({ muteTrack, soloTrack, armTrack, monitorTrack, clearSolo, muteOffAll });
+            break;
+        case 3:
+            add ({ play, playFromSelection, stop, pause });
+            m.addSeparator();
+            add ({ goToStart, goToEndOfLastRegion, previousBar, nextBar, fastRewind, fastForward, goToPosition });
+            m.addSubMenu ("Go To", sub ({ goToLeftLocator, goToRightLocator, goToSelectionStart, goToSelectionEnd }));
+            m.addSeparator();
+            add ({ toggleCycle, cycleToSelection, roundedCycleToSelection });
+            m.addSubMenu ("Other", sub ({ moveLocatorsForward, moveLocatorsBackward, doubleCycle, halveCycle }));
+            m.addSeparator();
+            m.addSubMenu ("Marker", sub ({ createMarker, deleteMarker, renameMarker, previousMarker, nextMarker,
+                                           setLocatorsByMarker, setLocatorsByPreviousMarker, setLocatorsByNextMarker,
+                                           goToMarkerNumber }));
+            break;
+        case 4: add ({ record, recordToggle, toggleMetronome }); break;
+        case 5:
+            add ({ toggleInspector, toggleMixer, togglePianoRoll, openMixer, openPianoRoll });
+            m.addSeparator();
+            add ({ zoomIn, zoomOut, zoomVerticalIn, zoomVerticalOut });
+            m.addSubMenu ("Individual Track Zoom", sub ({ trackZoomIn, trackZoomOut, trackZoomReset, trackZoomResetAll }));
+            add ({ zoomToFit, zoomToFitLocators, waveformZoomIn, waveformZoomOut });
+            m.addSeparator();
+            add ({ pageLeft, pageRight, pageUp, pageDown, catchPlayhead });
+            break;
+        case 6: add ({ audioSettings, pluginManager, keyCommandsWindow }); break;
         case 7:
             m.addItem ("Moving Projects Between Logic and thinkin", [this] { showTransferHelp(); });
-            m.addItem ("Key Commands", [this] { showKeyCommands(); });
+            m.addItem ("Key Commands (quick list)", [this] { showKeyCommands(); });
             break;
         default: break;
     }
@@ -533,7 +914,7 @@ void MainComponent::chooseAndImport (int command)
 {
     using namespace CommandIDs;
     const auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
-    const double beat = command == importAudio || command == importMidi ? juce::jmax (0.0, engine.getPositionBeats()) : 0.0;
+    const double beat = command == importAudio || command == importMidi || command == importAny ? juce::jmax (0.0, engine.getPositionBeats()) : 0.0;
 
     if (command == importLogicFolder || command == importLogicPackage)
     {
@@ -543,7 +924,8 @@ void MainComponent::chooseAndImport (int command)
             importFiles ({ chooser.getResult().getFullPathName() }, 0.0, nullptr);
         return;
     }
-    const auto pattern = command == importAudio ? "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.caf"
+    const auto pattern = command == importAny ? "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.caf;*.mid;*.midi;*.aaf"
+                       : command == importAudio ? "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.caf"
                        : command == importMidi ? "*.mid;*.midi" : "*.aaf";
     juce::FileChooser chooser ("Import", docs, pattern);
     if (chooser.browseForMultipleFilesToOpen())
@@ -786,19 +1168,200 @@ void MainComponent::showTransferHelp()
 
 void MainComponent::showKeyCommands()
 {
-    showMessage ("Key Commands (Logic style, Ctrl instead of Cmd)",
-        "Space  Play / Stop            R  Record            C  Cycle            K  Metronome\n"
-        "Return  Go to beginning     ,  /  .  Back / forward one bar\n"
-        "I  Inspector     X  Mixer     P  Piano Roll     Esc  Pointer tool\n"
-        "M  Mute track     S  Solo track     Alt+R  Record enable track\n"
-        "Ctrl+T  Split at playhead     Ctrl+R  Repeat     Ctrl+M  Mute region     Delete  Delete\n"
-        "Ctrl+U  Cycle to selection     Ctrl+Left/Right  Zoom     Ctrl+Wheel  Zoom\n"
-        "Ctrl+Alt+A  New audio track     Ctrl+Alt+S  New instrument track     Ctrl+Delete  Delete track\n"
-        "Ctrl+Z / Ctrl+Shift+Z  Undo / Redo     Ctrl+S  Save     Ctrl+B  Bounce\n"
-        "Shift+Ctrl+E  Export all tracks     Shift+Ctrl+I  Import audio\n\n"
-        "Tracks area: drag regions to move (Alt to copy), drag edges to trim, double-click a MIDI\n"
-        "region to edit it, double-click an empty instrument lane to create a region.\n"
-        "Ruler: click to move the playhead, drag the top strip to set the cycle, double-click to add a marker.");
+    showMessage ("Key Commands (Logic defaults: Ctrl = Command, Alt = Option)",
+        "Space  Play or Stop     Shift+Space  Play from selection     Num 0  Stop     Num .  Pause\n"
+        "R  Record     Num *  Record toggle     C  Cycle     K  Metronome     Return  Go to beginning\n"
+        ",  .  Rewind / Forward     Shift+,  Shift+.  Fast     /  Go to position     Alt+Return  End of last region\n"
+        "U / Ctrl+U  Locators by regions     Ctrl+Shift+,  .  Move locators     Ctrl+Alt+Shift+,  .  Halve / double cycle\n"
+        "Alt+'  Create marker     Alt+Backspace  Delete marker     Shift+'  Rename     Alt+,  .  Previous / next marker\n"
+        "Ctrl+Alt+C  Locators by marker     Num 1-9  Go to marker     Alt+/  Go to marker number\n\n"
+        "Up / Down  Select track     Left / Right  Select region     Shift+Left / Right  Toggle region\n"
+        "M  Mute     S  Solo     Alt+S  Clear solo     Ctrl+Shift+M  Mute off for all\n"
+        "Ctrl+Alt+R  Record enable     Ctrl+Alt+I  Input monitoring     Shift+Return  Rename track\n"
+        "Ctrl+Alt+A  New audio track     Ctrl+Alt+S  New instrument track     Ctrl+D  Duplicate track\n\n"
+        "Ctrl+X / C / V  Cut / Copy / Paste     Ctrl+A  Select all     Shift+D  Deselect     Shift+I  Invert\n"
+        "Ctrl+T  Split at playhead     Ctrl+Alt+T  Split at locators     Ctrl+J  Join     Ctrl+R  Repeat\n"
+        "Ctrl+M  Mute region     Q  Quantize     Alt+Left / Right  Nudge     Alt+Up / Down  Transpose\n"
+        ";  Move region to playhead     Ctrl+G  Snap     T or Esc  Tool menu\n\n"
+        "Ctrl+Left / Right  Zoom horizontal     Ctrl+Up / Down  Zoom vertical     Z  Zoom to fit\n"
+        "Ctrl+Alt+Up / Down  Zoom one track     Ctrl+Alt+Backspace  Reset track zoom     Ctrl+= / -  Waveform zoom\n"
+        "Home / End  Page left / right     Page Up / Down     `  Catch playhead     Ctrl+Wheel  Zoom\n\n"
+        "I  Inspector     X  Mixer     P  Piano Roll     Alt+K  Edit key commands\n"
+        "Ctrl+N / O / S  New / Open / Save     Ctrl+I  Import     Ctrl+E  Export track     Ctrl+B  Bounce");
+}
+
+void MainComponent::showKeyCommandEditor()
+{
+    auto* editor = new juce::KeyMappingEditorComponent (*commands.getKeyMappings(), true);
+    editor->setSize (620, 640);
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (editor);
+    o.dialogTitle = "Key Commands";
+    o.dialogBackgroundColour = theme::panel;
+    o.useNativeTitleBar = true;
+    o.resizable = true;
+    o.launchAsync();
+}
+
+static juce::File keyMappingsFile()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+               .getChildFile ("thinkin").getChildFile ("KeyCommands.xml");
+}
+
+void MainComponent::loadKeyMappings()
+{
+    // Only changes from the defaults are stored, so new default keys still arrive with updates.
+    if (auto xml = juce::XmlDocument::parse (keyMappingsFile()))
+        commands.getKeyMappings()->restoreFromXml (*xml);
+    commands.getKeyMappings()->addChangeListener (this);
+}
+
+void MainComponent::saveKeyMappings()
+{
+    if (auto xml = commands.getKeyMappings()->createXml (true))
+    {
+        keyMappingsFile().getParentDirectory().createDirectory();
+        xml->writeTo (keyMappingsFile());
+    }
+}
+
+//==============================================================================
+// Logic's tool menu: T (or Esc) opens it under the mouse, then a letter picks the tool.
+class MainComponent::ToolPalette : public juce::Component
+{
+public:
+    ToolPalette (MainComponent& o) : owner (o)
+    {
+        setWantsKeyboardFocus (true);
+        setSize (190, 8 + 24 * (int) items.size());
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (juce::Colour (0xff2b2b2e));
+        g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 6.0f, 1.0f);
+        for (int i = 0; i < (int) items.size(); ++i)
+        {
+            auto r = juce::Rectangle<int> (4, 4 + i * 24, getWidth() - 8, 24);
+            const bool current = owner.ctx.tool == items[(size_t) i].tool;
+            if (i == hover || current)
+            {
+                g.setColour (i == hover ? juce::Colour (0xff3d6fd9) : juce::Colours::white.withAlpha (0.1f));
+                g.fillRoundedRectangle (r.toFloat(), 4.0f);
+            }
+            g.setColour (juce::Colours::white);
+            g.setFont (theme::font (13.0f));
+            g.drawText (items[(size_t) i].name, r.withTrimmedLeft (10), juce::Justification::centredLeft);
+            g.setColour (juce::Colours::white.withAlpha (0.6f));
+            g.drawText (juce::String::charToString (items[(size_t) i].key), r.withTrimmedRight (10), juce::Justification::centredRight);
+        }
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override { hover = (e.y - 4) / 24; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override   { hover = -1; repaint(); }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        const int i = (e.y - 4) / 24;
+        if (i >= 0 && i < (int) items.size())
+            choose (items[(size_t) i].tool);
+    }
+
+    bool keyPressed (const juce::KeyPress& k) override
+    {
+        if (k == juce::KeyPress::escapeKey)
+        {
+            // Esc in the open menu picks the Pointer tool, as in Logic.
+            choose (EditorContext::Tool::pointer);
+            return true;
+        }
+        const auto c = juce::CharacterFunctions::toUpperCase (k.getTextCharacter());
+        for (auto& it : items)
+            if (c == it.key)
+            {
+                choose (it.tool);
+                return true;
+            }
+        close();
+        return true;
+    }
+
+    void focusLost (FocusChangeType) override { close(); }
+
+private:
+    void choose (EditorContext::Tool t)
+    {
+        owner.ctx.tool = t;
+        owner.ctx.sendChangeMessage();
+        owner.commands.commandStatusChanged();
+        close();
+    }
+
+    void close()
+    {
+        juce::Component::SafePointer<MainComponent> o (&owner);
+        juce::MessageManager::callAsync ([o] { if (o != nullptr) o->toolPalette.reset(); });
+        setVisible (false);
+    }
+
+    struct Item { const char* name; juce::juce_wchar key; EditorContext::Tool tool; };
+    const std::vector<Item> items {
+        { "Pointer Tool",  'T', EditorContext::Tool::pointer },
+        { "Pencil Tool",   'P', EditorContext::Tool::pencil },
+        { "Eraser Tool",   'E', EditorContext::Tool::eraser },
+        { "Scissors Tool", 'I', EditorContext::Tool::scissors },
+    };
+    MainComponent& owner;
+    int hover = -1;
+};
+
+void MainComponent::showToolPalette()
+{
+    toolPalette = std::make_unique<ToolPalette> (*this);
+    auto pos = getMouseXYRelative();
+    if (! getLocalBounds().contains (pos))
+        pos = getLocalBounds().getCentre();
+    toolPalette->setTopLeftPosition (juce::jlimit (0, juce::jmax (0, getWidth() - toolPalette->getWidth()), pos.x),
+                                     juce::jlimit (0, juce::jmax (0, getHeight() - toolPalette->getHeight()), pos.y));
+    addAndMakeVisible (*toolPalette);
+    toolPalette->grabKeyboardFocus();
+}
+
+void MainComponent::doExportTrack()
+{
+    auto* t = ctx.selectedTrack();
+    if (t == nullptr || t->type == Track::Type::aux)
+        return;
+    if (t->regions.empty())
+    {
+        showMessage ("Export", "\"" + t->name + "\" has no regions to export.");
+        return;
+    }
+    juce::FileChooser chooser ("Export Track as Audio File",
+                               project.projectFile != juce::File() ? project.projectFile.getParentDirectory()
+                                                                   : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory));
+    if (! chooser.browseForDirectory())
+        return;
+    const auto folder = chooser.getResult();
+    engine.stop();
+    engine.rebuildSnapshot();
+    juce::StringArray log;
+    StemsIO::ExportOptions options;
+    options.onlyTrackId = t->id;
+    options.includeMidiFile = false;
+    options.includeInfoFile = false;
+    ProgressJob job ("Exporting track...", [this, folder, options, &log] (ProgressJob& j)
+    {
+        return StemsIO::exportStems (project, engine, folder, options, log, [&j] (double p)
+        {
+            j.setProgress (p);
+            return ! j.threadShouldExit();
+        });
+    });
+    job.runThread();
+    showMessage ("Export", log.joinIntoString ("\n"));
 }
 
 //==============================================================================
@@ -818,9 +1381,8 @@ void MainComponent::deleteSelectedRegions()
     ctx.sendChangeMessage();
 }
 
-void MainComponent::splitRegionsAtPlayhead()
+void MainComponent::splitRegionsAt (std::vector<double> beats)
 {
-    const double beat = engine.getPositionBeats();
     std::vector<juce::String> ids (ctx.selectedRegions.begin(), ctx.selectedRegions.end());
     if (ids.empty())   // nothing selected: split what is under the playhead on the selected track
         if (auto* t = ctx.selectedTrack())
@@ -828,44 +1390,315 @@ void MainComponent::splitRegionsAtPlayhead()
                 ids.push_back (r.id);
 
     bool started = false;
-    for (auto& id : ids)
+    for (const double beat : beats)
     {
-        Track* t = nullptr;
-        auto* r = project.findRegion (id, &t);
-        if (r == nullptr || beat <= r->startBeat + 1e-6 || beat >= r->endBeat() - 1e-6)
-            continue;
-        if (! started)
+        for (auto& id : std::vector<juce::String> (ids))
         {
-            project.beginEdit ("Split Regions");
-            started = true;
-        }
-        Region right = *r;
-        right.id = Project::newId();
-        const double cut = beat - r->startBeat;
-        right.startBeat = beat;
-        right.lengthBeats = r->lengthBeats - cut;
-        if (r->kind == Region::Kind::audio)
-        {
-            right.sourceOffsetSeconds += project.beatsToSeconds (cut);
-            right.fadeInSeconds = 0;
-            r->fadeOutSeconds = 0;
-        }
-        else
-        {
-            std::vector<MidiNote> left, rightNotes;
-            for (auto& n : r->notes)
+            Track* t = nullptr;
+            auto* r = project.findRegion (id, &t);
+            if (r == nullptr || beat <= r->startBeat + 1e-6 || beat >= r->endBeat() - 1e-6)
+                continue;
+            if (! started)
             {
-                if (n.startBeat < cut) left.push_back (n);
-                else { auto m = n; m.startBeat -= cut; rightNotes.push_back (m); }
+                project.beginEdit ("Split Regions");
+                started = true;
             }
-            r->notes = left;
-            right.notes = rightNotes;
+            Region right = *r;
+            right.id = Project::newId();
+            const double cut = beat - r->startBeat;
+            right.startBeat = beat;
+            right.lengthBeats = r->lengthBeats - cut;
+            if (r->kind == Region::Kind::audio)
+            {
+                right.sourceOffsetSeconds += project.beatsToSeconds (cut);
+                right.fadeInSeconds = 0;
+                r->fadeOutSeconds = 0;
+            }
+            else
+            {
+                std::vector<MidiNote> left, rightNotes;
+                for (auto& n : r->notes)
+                {
+                    if (n.startBeat < cut) left.push_back (n);
+                    else { auto m = n; m.startBeat -= cut; rightNotes.push_back (m); }
+                }
+                r->notes = left;
+                right.notes = rightNotes;
+            }
+            r->lengthBeats = cut;
+            ids.push_back (right.id);
+            if (ctx.selectedRegions.count (id) > 0)
+                ctx.selectedRegions.insert (right.id);
+            t->regions.push_back (right);   // may move `r`: not used after this
         }
-        r->lengthBeats = cut;
-        t->regions.push_back (right);
     }
     if (started)
         project.changed (true);
+}
+
+void MainComponent::editSelectedRegions (const juce::String& name, std::function<void (Track&, Region&)> fn)
+{
+    if (ctx.selectedRegions.empty())
+        return;
+    project.beginEdit (name);
+    for (auto& id : ctx.selectedRegions)
+    {
+        Track* t = nullptr;
+        if (auto* r = project.findRegion (id, &t))
+            fn (*t, *r);
+    }
+    project.changed (true);
+}
+
+bool MainComponent::selectionRange (double& start, double& end)
+{
+    start = 1e12;
+    end = 0.0;
+    for (auto& id : ctx.selectedRegions)
+        if (auto* r = project.findRegion (id))
+        {
+            start = juce::jmin (start, r->startBeat);
+            end = juce::jmax (end, r->endBeat());
+        }
+    return end > start;
+}
+
+void MainComponent::setLocators (double start, double end, bool enableCycle)
+{
+    if (end <= start)
+        return;
+    project.cycleStartBeat = juce::jmax (0.0, start);
+    project.cycleEndBeat = end;
+    if (enableCycle)
+        project.cycleEnabled = true;
+    project.changed (true);
+}
+
+void MainComponent::moveTo (double beat)
+{
+    engine.setPositionBeats (juce::jmax (0.0, beat));
+    tracksArea->scrollToShowPlayhead();
+}
+
+int MainComponent::markerAt (double beat) const
+{
+    // The marker the playhead is in: the last one at or before it.
+    int found = -1;
+    for (int i = 0; i < (int) project.markers.size(); ++i)
+        if (project.markers[(size_t) i].beat <= beat + 1e-6)
+            found = i;
+    return found;
+}
+
+void MainComponent::goToMarker (int index, bool setLocatorsToMarker, bool enableCycle)
+{
+    if (index < 0 || index >= (int) project.markers.size())
+        return;
+    const double start = project.markers[(size_t) index].beat;
+    const double end = index + 1 < (int) project.markers.size() ? project.markers[(size_t) index + 1].beat
+                                                                : start + project.beatsPerBar();
+    moveTo (start);
+    if (setLocatorsToMarker)
+        setLocators (start, end, enableCycle);
+}
+
+void MainComponent::stepRegionSelection (int direction, bool toggle)
+{
+    auto* t = ctx.selectedTrack();
+    if (t == nullptr || t->regions.empty())
+        return;
+    std::vector<const Region*> order;
+    for (auto& r : t->regions)
+        order.push_back (&r);
+    std::sort (order.begin(), order.end(), [] (auto* a, auto* b) { return a->startBeat < b->startBeat; });
+
+    // Start from the last selected region on this track, or from the playhead.
+    int current = -1;
+    for (int i = 0; i < (int) order.size(); ++i)
+        if (ctx.selectedRegions.count (order[(size_t) i]->id) > 0)
+            current = direction > 0 || current < 0 ? i : current;
+    int next;
+    if (current < 0)
+    {
+        const double now = engine.getPositionBeats();
+        next = direction > 0 ? 0 : (int) order.size() - 1;
+        for (int i = 0; i < (int) order.size(); ++i)
+            if (direction > 0 ? order[(size_t) i]->endBeat() > now : order[(size_t) i]->startBeat < now)
+            {
+                next = i;
+                if (direction > 0)
+                    break;
+            }
+    }
+    else
+        next = juce::jlimit (0, (int) order.size() - 1, current + direction);
+
+    const auto id = order[(size_t) next]->id;
+    if (toggle)
+    {
+        if (ctx.selectedRegions.count (id) > 0) ctx.selectedRegions.erase (id);
+        else ctx.selectedRegions.insert (id);
+        ctx.sendChangeMessage();
+    }
+    else
+        ctx.selectRegion (id, false);
+}
+
+void MainComponent::copySelectedRegions()
+{
+    clipboard.clear();
+    double start = 0.0, end = 0.0;
+    if (! selectionRange (start, end))
+        return;
+    for (int ti = 0; ti < (int) project.tracks.size(); ++ti)
+        for (auto& r : project.tracks[(size_t) ti]->regions)
+            if (ctx.selectedRegions.count (r.id) > 0)
+            {
+                Region c = r;
+                c.startBeat -= start;
+                clipboard.push_back ({ project.tracks[(size_t) ti]->id, ti, c });
+            }
+}
+
+void MainComponent::pasteRegionsAtPlayhead()
+{
+    if (clipboard.empty() || project.tracks.empty())
+        return;
+    // As in Logic: paste at the playhead, onto the selected track (keeping the
+    // spacing between tracks of a multi-track copy).
+    int firstTrack = (int) project.tracks.size();
+    for (auto& c : clipboard)
+        firstTrack = juce::jmin (firstTrack, c.trackIndex);
+    int targetIndex = project.indexOf (ctx.selectedTrack());
+    const double at = engine.getPositionBeats();
+    project.beginEdit ("Paste");
+    ctx.selectedRegions.clear();
+    for (auto& c : clipboard)
+    {
+        Track* t = nullptr;
+        if (targetIndex >= 0)
+        {
+            const int i = targetIndex + (c.trackIndex - firstTrack);
+            if (i < (int) project.tracks.size())
+                t = project.tracks[(size_t) i].get();
+        }
+        if (t == nullptr)
+            t = project.findTrack (c.trackId);
+        if (t == nullptr || t->type == Track::Type::aux)
+            continue;
+        if ((c.region.kind == Region::Kind::midi) != (t->type == Track::Type::instrument))
+            continue;   // audio only on audio tracks, MIDI only on instrument tracks
+        Region r = c.region;
+        r.id = Project::newId();
+        r.startBeat += at;
+        t->regions.push_back (r);
+        ctx.selectedRegions.insert (r.id);
+    }
+    project.changed (true);
+    ctx.sendChangeMessage();
+}
+
+void MainComponent::joinSelectedRegions()
+{
+    // Join MIDI regions per track into one region (audio regions need a new file, so they are left alone).
+    std::map<Track*, std::vector<Region*>> byTrack;
+    for (auto& id : ctx.selectedRegions)
+    {
+        Track* t = nullptr;
+        if (auto* r = project.findRegion (id, &t); r != nullptr && r->kind == Region::Kind::midi)
+            byTrack[t].push_back (r);
+    }
+    bool started = false;
+    for (auto& [t, regions] : byTrack)
+    {
+        if (regions.size() < 2)
+            continue;
+        if (! started)
+        {
+            project.beginEdit ("Join Regions");
+            started = true;
+        }
+        double s = 1e12, e = 0.0;
+        for (auto* r : regions) { s = juce::jmin (s, r->startBeat); e = juce::jmax (e, r->endBeat()); }
+        Region joined = *regions.front();
+        joined.id = Project::newId();
+        joined.startBeat = s;
+        joined.lengthBeats = e - s;
+        joined.muted = false;
+        joined.notes.clear();
+        std::set<juce::String> remove;
+        for (auto* r : regions)
+        {
+            for (auto n : r->notes)
+            {
+                n.startBeat += r->startBeat - s;
+                joined.notes.push_back (n);
+            }
+            remove.insert (r->id);
+        }
+        std::sort (joined.notes.begin(), joined.notes.end(), [] (auto& a, auto& b) { return a.startBeat < b.startBeat; });
+        t->regions.erase (std::remove_if (t->regions.begin(), t->regions.end(),
+                                          [&remove] (const Region& r) { return remove.count (r.id) > 0; }),
+                          t->regions.end());
+        for (auto& id : remove)
+            ctx.selectedRegions.erase (id);
+        t->regions.push_back (joined);
+        ctx.selectedRegions.insert (joined.id);
+    }
+    if (started)
+        project.changed (true);
+    else if (! ctx.selectedRegions.empty())
+        showMessage ("Join Regions", "Select two or more MIDI regions on the same track to join them.");
+}
+
+void MainComponent::duplicateSelectedTrack (bool withContent)
+{
+    auto* src = ctx.selectedTrack();
+    if (src == nullptr || src->type == Track::Type::aux)
+        return;
+    project.beginEdit (withContent ? "New Track With Duplicate Settings and Content" : "New Track With Duplicate Settings");
+    const int index = project.indexOf (src);
+    auto& t = project.addTrack (src->type, src->name);
+    src = project.tracks[(size_t) index].get();
+    t.colour = src->colour;
+    t.volumeDb = src->volumeDb;
+    t.pan = src->pan;
+    t.inputChannel = src->inputChannel;
+    t.stereoInput = src->stereoInput;
+    t.output = src->output;
+    t.inputBus = src->inputBus;
+    for (int i = 0; i < Track::numSends; ++i)
+        t.sends[i] = src->sends[i];
+    if (withContent)
+        for (auto r : src->regions)
+        {
+            r.id = Project::newId();
+            t.regions.push_back (r);
+        }
+    t.pushToLive();
+    // Logic puts the new track right below the original.
+    auto moved = std::move (project.tracks.back());
+    project.tracks.pop_back();
+    project.tracks.insert (project.tracks.begin() + index + 1, std::move (moved));
+    auto* created = project.tracks[(size_t) index + 1].get();
+    project.changed (true);
+    ctx.selectTrack (created);
+}
+
+void MainComponent::askForText (const juce::String& title, const juce::String& label, const juce::String& initial,
+                                std::function<void (const juce::String&)> onOk)
+{
+    auto* w = new juce::AlertWindow (title, {}, juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("text", initial, label);
+    w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    if (auto* ed = w->getTextEditor ("text"))
+        ed->selectAll();
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([w, onOk] (int r)
+    {
+        if (r == 1)
+            onOk (w->getTextEditorContents ("text").trim());
+    }), true);
 }
 
 void MainComponent::repeatSelection()

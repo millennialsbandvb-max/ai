@@ -61,6 +61,28 @@ public:
         for (auto& a : args)
             a = a.unquoted();
 
+        if (args.contains ("--check-keys"))
+        {
+            // Lists every default key and fails if two commands share one.
+            std::map<juce::String, juce::StringArray> byKey;
+            auto* km = commands.getKeyMappings();
+            for (int i = 0; i < commands.getNumCommands(); ++i)
+                if (auto* info = commands.getCommandForIndex (i))
+                    for (auto& k : km->getKeyPressesAssignedToCommand (info->commandID))
+                        byKey[k.getTextDescription()].add (info->shortName);
+            int clashes = 0;
+            for (auto& [key, names] : byKey)
+            {
+                std::cout << key << "  =  " << names.joinIntoString (" | ") << std::endl;
+                if (names.size() > 1)
+                    ++clashes;
+            }
+            std::cout << clashes << " clashes" << std::endl;
+            setApplicationReturnValue (clashes == 0 ? 0 : 1);
+            quit();
+            return;
+        }
+
         const int shotIndex = args.indexOf ("--screenshot");
         if (args.contains ("--demo") || shotIndex >= 0)
             window->main->buildDemoProject();
@@ -114,7 +136,25 @@ private:
                                  armTrack, deleteTrack, undo, toggleMixer, togglePianoRoll, toggleInspector,
                                  toggleInspector, zoomIn, zoomOut, nextBar, previousBar, goToStart, toggleMetronome,
                                  play, stop, stop, toolPencil, toolScissors, toolEraser, toolPointer, selectAll,
-                                 deleteSelection, undo, undo, redo };
+                                 deleteSelection, undo, undo, redo,
+                                 // Logic key commands
+                                 selectNextTrack, selectNextRegion, toggleNextRegion, selectPreviousRegion, selectAll, copyRegions,
+                                 nextBar, nextBar, pasteRegions, undo, selectAll, cutRegions, undo, selectInsideLocators,
+                                 invertSelection, deselectAll, selectAll, splitAtLocators, joinRegions, quantizeRegions,
+                                 nudgeRight, nudgeLeft, transposeUp, transposeOctaveDown, moveRegionToPlayhead, undo,
+                                 selectAll, roundedCycleToSelection, moveLocatorsForward, moveLocatorsBackward, doubleCycle,
+                                 halveCycle, goToSelectionStart, goToSelectionEnd, goToEndOfLastRegion,
+                                 goToLeftLocator, goToRightLocator, createMarker, nextBar, nextBar, nextBar, nextBar,
+                                 createMarker, previousMarker, nextMarker, setLocatorsByMarker,
+                                 setLocatorsByPreviousMarker, setLocatorsByNextMarker, goToMarker1, goToMarker2,
+                                 deleteMarker, soloTrack, clearSolo, clearSolo, clearSolo, muteTrack, muteOffAll,
+                                 selectNextTrack, monitorTrack, monitorTrack, duplicateTrack, duplicateTrackWithContent, undo, undo,
+                                 toggleSnap, toggleSnap, zoomVerticalIn, zoomVerticalOut, selectNextTrack, trackZoomIn, trackZoomIn,
+                                 trackZoomOut, trackZoomReset, trackZoomIn, trackZoomResetAll, zoomToFit, zoomToFit,
+                                 zoomToFitLocators, waveformZoomIn, waveformZoomOut, pageRight, pageLeft, pageDown,
+                                 pageUp, catchPlayhead, catchPlayhead, pause, pause, stop, fastForward, fastRewind,
+                                 openMixer, openPianoRoll, toggleMixer, selectAll, playFromSelection, stop,
+                                 deselectAll, selectPreviousTrack, goToStart };
         for (int id : sequence)
         {
             const bool ok = commands.invokeDirectly (id, false);
