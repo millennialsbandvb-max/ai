@@ -92,13 +92,27 @@ pull audio off a Mac project, not as a full transfer.
 - **Audio engine**: playback with cycle, metronome, audio recording to
   24-bit WAV (in `Audio Files`, named `Track#01.wav` like Logic, with latency
   compensation), MIDI recording from any MIDI input, and input monitoring.
-  Audio runs through WASAPI or DirectSound.
+  Audio runs through ASIO, WASAPI or DirectSound. Every input of a newly
+  chosen interface is switched on, so a multichannel interface shows all of
+  its inputs in the channel strips' input menus.
 - **Instruments and effects**: a built-in polyphonic synth, and VST3 instruments
   and effects (*Settings > Plug-in Manager* scans for them). Plugin state is
   saved with the project.
 - **Projects**: saved as `<Name>/<Name>.thinkin` (JSON) with an `Audio Files`
   folder. Audio dropped in from elsewhere is copied into it on save.
 - **Bounce**: mix to a 24-bit WAV (Ctrl+B).
+
+## Multichannel interfaces (Behringer X18 / XR18 and similar)
+
+Windows' own audio drivers usually give programs only the first two inputs
+of a USB mixer. To record every channel:
+
+1. Install the interface maker's ASIO driver (for the X18/XR18, Behringer's
+   X-AIR USB driver from behringer.com) and restart the PC.
+2. In thinkin: *Settings > Audio Settings*, set **Audio device type** to
+   **ASIO** and pick the interface. All of its inputs are switched on.
+3. On each audio track, choose the input in the channel strip's input menu
+   (Input 1 to Input 18, or a stereo pair).
 
 ## Key commands
 
@@ -121,8 +135,6 @@ pull audio off a Mac project, not as a full transfer.
 - **AAF export** (thinkin → Logic with edits intact). Stems plus MIDI carry
   everything across today, but each track arrives as one long file rather
   than separate regions.
-- **ASIO**. JUCE supports it, but the Steinberg ASIO SDK has to be added to
-  the build. WASAPI in low-latency mode works without it.
 - Automation, tempo changes within a song, flex time, sends and buses, a
   loop and sample browser, and Logic's built-in instruments and effects.
 - Audio files are loaded into memory, so very long projects use a lot of RAM.
@@ -145,6 +157,9 @@ editing commands on a demo song first).
 thinkin is built on [JUCE](https://juce.com) (AGPLv3 or a commercial licence)
 and [LibAAF](https://github.com/agfline/LibAAF) (GPL-2.0-or-later). If you
 distribute thinkin builds, the AGPLv3 applies unless you hold a JUCE commercial
-licence. Build with `-DTHINKIN_WITH_AAF=OFF` to leave LibAAF out.
+licence. Build with `-DTHINKIN_WITH_AAF=OFF` to leave LibAAF out. The Windows
+build uses Steinberg's [ASIO SDK](https://www.steinberg.net/asiosdk) under its
+GPL-3.0 option; build with `-DTHINKIN_WITH_ASIO=OFF` to leave it out. ASIO is
+a trademark of Steinberg Media Technologies GmbH.
 "Logic" and "Logic Pro" are trademarks of Apple Inc. thinkin is not affiliated
 with Apple.

@@ -16,6 +16,7 @@ namespace thinkin
 class AudioEngine : public juce::AudioIODeviceCallback,
                     private Project::Listener,
                     private juce::AsyncUpdater,
+                    private juce::ChangeListener,
                     private juce::Timer
 {
 public:
@@ -152,6 +153,12 @@ private:
     void renderChunk (Snapshot&, juce::int64 pos, int num, int outOffset, juce::AudioBuffer<float>& out,
                       const RenderContext&, bool sendAllNotesOff, bool forOffline,
                       const std::function<bool (const juce::String&)>& includeTrack);
+    // Logic-style: every input of a newly chosen interface is switched on, so
+    // all 18 inputs of an X18 (say) appear in the channel strips' input menus.
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void enableAllInputsIfNewDevice();
+    juce::String lastDeviceKey;
+
     void renderMetronome (const Snapshot&, juce::int64 pos, int num, int outOffset, juce::AudioBuffer<float>& out);
     void startRecording();
     void finishRecording();

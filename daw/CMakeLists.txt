@@ -8,6 +8,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(THINKIN_WITH_AAF   "Build AAF import (uses LibAAF, GPL-2.0-or-later)" ON)
 option(THINKIN_BUILD_TESTS "Build the command-line test runner" ON)
 option(THINKIN_BUILD_APP   "Build the thinkin application" ON)
+option(THINKIN_WITH_ASIO  "Windows: build ASIO support (Steinberg ASIO SDK, used under GPL-3.0)" ON)
+set(THINKIN_ASIO_SDK_DIR "" CACHE PATH "Use a local ASIO SDK folder instead of downloading it")
 set(THINKIN_JUCE_DIR   "" CACHE PATH "Use a local JUCE checkout instead of downloading it")
 set(THINKIN_LIBAAF_DIR "" CACHE PATH "Use a local LibAAF checkout instead of downloading it")
 
@@ -27,6 +29,23 @@ endif()
 # ---------------------------------------------------------------- LibAAF
 if(THINKIN_WITH_AAF)
     include(cmake/LibAAF.cmake)
+endif()
+
+# ---------------------------------------------------------------- ASIO SDK (Windows)
+# Steinberg publishes the ASIO SDK under GPL-3.0 as well as its own licence.
+# ASIO lets multichannel interfaces (Behringer X18/XR18 and the like) expose
+# all of their inputs and outputs; WASAPI usually shows only the first pair.
+if(WIN32 AND THINKIN_WITH_ASIO)
+    if(THINKIN_ASIO_SDK_DIR)
+        set(THINKIN_ASIO_SDK ${THINKIN_ASIO_SDK_DIR})
+    else()
+        FetchContent_Declare(asiosdk
+            URL      https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip
+            URL_HASH SHA256=d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca
+            SOURCE_SUBDIR no-cmake-project-here)
+        FetchContent_MakeAvailable(asiosdk)
+        set(THINKIN_ASIO_SDK ${asiosdk_SOURCE_DIR})
+    endif()
 endif()
 
 # ---------------------------------------------------------------- shared code
@@ -70,6 +89,10 @@ function(thinkin_configure target)
     target_compile_definitions(${target} PRIVATE ${THINKIN_DEFINITIONS})
     target_link_libraries(${target} PRIVATE ${THINKIN_JUCE_MODULES}
         juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+    if(THINKIN_ASIO_SDK)
+        target_include_directories(${target} PRIVATE ${THINKIN_ASIO_SDK}/common)
+        target_compile_definitions(${target} PRIVATE JUCE_ASIO=1)
+    endif()
     if(THINKIN_WITH_AAF)
         target_compile_definitions(${target} PRIVATE THINKIN_WITH_AAF=1)
         target_link_libraries(${target} PRIVATE thinkin_libaaf)

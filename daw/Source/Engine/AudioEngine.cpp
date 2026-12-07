@@ -27,6 +27,7 @@ AudioEngine::~AudioEngine()
     stopTimer();
     if (recording.load())
         finishRecording();
+    deviceManager.removeChangeListener (this);
     deviceManager.removeMidiInputDeviceCallback ({}, &midiCollector);
     deviceManager.removeAudioCallback (this);
     deviceManager.closeAudioDevice();
@@ -51,10 +52,41 @@ void AudioEngine::openAudioDevice()
         DBG ("Audio device: " << error);
     }
 
+    if (auto* dev = deviceManager.getCurrentAudioDevice())
+        lastDeviceKey = dev->getTypeName() + "/" + dev->getName();
+    if (saved == nullptr)
+        enableAllInputsIfNewDevice();   // first run: no saved channel choice yet
+    deviceManager.addChangeListener (this);
+
     for (auto& input : juce::MidiInput::getAvailableDevices())
         deviceManager.setMidiInputDeviceEnabled (input.identifier, true);
     deviceManager.addMidiInputDeviceCallback ({}, &midiCollector);
     deviceManager.addAudioCallback (this);
+}
+
+void AudioEngine::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    enableAllInputsIfNewDevice();
+}
+
+void AudioEngine::enableAllInputsIfNewDevice()
+{
+    auto* dev = deviceManager.getCurrentAudioDevice();
+    if (dev == nullptr)
+        return;
+    const auto key = dev->getTypeName() + "/" + dev->getName();
+    const int available = dev->getInputChannelNames().size();
+    if (key == lastDeviceKey && dev->getActiveInputChannels().countNumberOfSetBits() > 0)
+        return;
+    lastDeviceKey = key;
+    if (available <= 0 || dev->getActiveInputChannels().countNumberOfSetBits() == available)
+        return;
+
+    auto setup = deviceManager.getAudioDeviceSetup();
+    setup.useDefaultInputChannels = false;
+    setup.inputChannels.clear();
+    setup.inputChannels.setRange (0, available, true);
+    deviceManager.setAudioDeviceSetup (setup, true);   // re-sends a change message; the key now matches
 }
 
 void AudioEngine::saveDeviceSetup()
