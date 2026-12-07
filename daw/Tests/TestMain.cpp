@@ -711,6 +711,99 @@ static void testDmx (const juce::File& temp)
     CHECK (f[0] == 150 && f[1] == 255);
 }
 
+static void testDmxPianoRoll (const juce::File& temp)
+{
+    std::cout << "DMX piano roll\n";
+    Project p;
+    auto& lights = p.addTrack (Track::Type::dmx, "Lights");
+    lights.dmxGroups[60] = { "Blue", { { 3, 255 }, { 4, 200 } } };
+    lights.dmxGroups[62] = { "Red", { { 1, 255 }, { 4, 100 } } };
+    Region r;
+    r.id = Project::newId();
+    r.kind = Region::Kind::dmx;
+    r.startBeat = 4.0;
+    r.lengthBeats = 8.0;
+    r.notes.push_back ({ 0.0, 4.0, 60, 1.0f, 1 });   // Blue, beats 4-8
+    r.notes.push_back ({ 2.0, 4.0, 62, 0.5f, 1 });   // Red at half, beats 6-10
+    r.notes.push_back ({ 1.0, 1.0, 70, 1.0f, 1 });   // a key with no group: nothing
+    r.dmxLanes = { DmxLane { 4, { { 0.0, 50 } } } };
+    lights.regions.push_back (r);
+
+    DmxOutput::Frame f;
+    auto show = DmxOutput::makeShow (p);
+    DmxOutput::render (show, 3.0, f);
+    CHECK (f[2] == 0 && f[3] == 0);
+    DmxOutput::render (show, 5.0, f);                 // Blue on, lane under it
+    CHECK (f[2] == 255 && f[3] == 200 && f[0] == 0);
+    DmxOutput::render (show, 7.0, f);                 // both: highest takes precedence
+    CHECK (f[2] == 255 && f[3] == 200 && f[0] == 128);
+    DmxOutput::render (show, 9.0, f);                 // Red only, at half; the lane (50) wins over 100*0.5
+    CHECK (f[2] == 0 && f[0] == 128 && f[3] == 50);
+    DmxOutput::render (show, 11.0, f);
+    CHECK (f[0] == 0 && f[3] == 50);
+
+    // Live: notes from a keyboard through the selected track's groups.
+    auto thru = DmxOutput::makeShow (p, lights.id);
+    CHECK (thru.thruGroups.size() == 2 && DmxOutput::makeShow (p).thruGroups.empty());
+    f.fill (0);
+    DmxOutput::renderNotes (thru.thruGroups, { { 62, 1.0f } }, f);
+    CHECK (f[0] == 255 && f[3] == 100 && f[2] == 0);
+
+    // The engine passes keyboard notes on while a DMX track is selected.
+    {
+        PluginHost host;
+        AudioEngine engine (p, host);
+        FakeDevice dev;
+        engine.audioDeviceAboutToStart (&dev);
+        juce::AudioBuffer<float> ins (18, 256), outs (18, 256);
+        ins.clear();
+        auto run = [&] { for (int i = 0; i < 4; ++i)
+            engine.audioDeviceIOCallbackWithContext (ins.getArrayOfReadPointers(), 18, outs.getArrayOfWritePointers(), 18, 256, {}); };
+        engine.injectMidi (juce::MidiMessage::noteOn (1, 60, 1.0f));
+        run();
+        CHECK (engine.takeDmxNotes().empty());          // no DMX track selected
+        engine.setDmxThru (true);
+        engine.injectMidi (juce::MidiMessage::noteOn (1, 62, 0.5f));
+        engine.injectMidi (juce::MidiMessage::noteOff (1, 62));
+        run();
+        auto notes = engine.takeDmxNotes();
+        CHECK (notes.size() == 2);
+        if (notes.size() == 2)
+            CHECK (notes[0].note == 62 && notes[0].on && std::abs (notes[0].velocity - 0.5f) < 0.01f && ! notes[1].on);
+        engine.audioDeviceStopped();
+    }
+
+    // Splitting cuts a note that crosses the cut in two.
+    Region& orig = lights.regions[0];
+    Region right = p.splitRegion (orig, 3.0);
+    CHECK (orig.notes.size() == 3 && right.notes.size() == 2);
+    if (right.notes.size() == 2)
+    {
+        CHECK_NEAR (right.notes[0].startBeat, 0.0, 1e-9);
+        CHECK_NEAR (right.notes[0].lengthBeats, 1.0, 1e-9);   // Blue: 3..4 of the old region
+        CHECK_NEAR (right.notes[1].lengthBeats, 3.0, 1e-9);   // Red: 3..6
+    }
+    lights.regions.push_back (right);
+    DmxOutput::render (DmxOutput::makeShow (p), 7.5, f);   // the split changes nothing
+    CHECK (f[2] == 255 && f[0] == 128);
+
+    // Saved and loaded: groups and notes.
+    auto file = temp.getChildFile ("DmxNotes").getChildFile ("DmxNotes.thinkin");
+    juce::String error;
+    CHECK (ProjectFile::save (p, file, false, error));
+    Project q;
+    CHECK (ProjectFile::load (q, file, error));
+    CHECK (q.tracks.size() == 1);
+    if (q.tracks.size() == 1)
+    {
+        auto& t = *q.tracks[0];
+        CHECK (t.dmxGroups.size() == 2 && t.dmxGroups[60].name == "Blue" && t.dmxGroups[62].values.size() == 2);
+        CHECK (t.regions.size() == 2 && t.regions[0].notes.size() == 3);
+        DmxOutput::render (DmxOutput::makeShow (q), 7.0, f);
+        CHECK (f[2] == 255 && f[0] == 128);
+    }
+}
+
 static void testVideo (const juce::File& temp)
 {
     std::cout << "Video tracks\n";
@@ -1084,6 +1177,7 @@ int main (int argc, char** argv)
     testSendsAndBuses (temp);
     testDriftFifo();
     testDmx (temp);
+    testDmxPianoRoll (temp);
     testVideo (temp);
     testMainStage (temp);
     testLogicPackage();

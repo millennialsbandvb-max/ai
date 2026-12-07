@@ -331,6 +331,210 @@ private:
     bool updating = false;
 };
 
+
+//==============================================================================
+// The group of faders behind the key chosen in the DMX piano roll.
+class DmxEditor::GroupPanel : public juce::Component, private juce::ListBoxModel
+{
+public:
+    GroupPanel (DmxEditor& o, EditorContext& c) : owner (o), ctx (c)
+    {
+        title.setFont (theme::font (13.0f, true));
+        addAndMakeVisible (title);
+        nameLabel.setFont (theme::font (11.0f));
+        nameLabel.setColour (juce::Label::textColourId, theme::textDim);
+        addAndMakeVisible (nameLabel);
+        name.setTextToShowWhenEmpty ("Name (e.g. Blue Wash)", theme::textDim);
+        name.onReturnKey = name.onFocusLost = [this]
+        {
+            if (auto* t = track(); t != nullptr && key >= 0 && t->dmxGroups[key].name != name.getText().trim())
+            {
+                ctx.project.beginEdit ("Rename DMX Group");
+                t->dmxGroups[key].name = name.getText().trim();
+                ctx.project.changed (true);
+            }
+        };
+        addAndMakeVisible (name);
+        list.setModel (this);
+        list.setRowHeight (20);
+        list.setColour (juce::ListBox::backgroundColourId, theme::lcd);
+        addAndMakeVisible (list);
+        for (auto* b : { &storeButton, &addButton, &loadButton, &clearButton })
+        {
+            b->setColour (juce::TextButton::buttonColourId, theme::panelLight);
+            addAndMakeVisible (*b);
+        }
+        storeButton.setTooltip ("Replace this group with the faders you have set (those showing a value)");
+        addButton.setTooltip ("Add the faders you have set to this group, keeping its other channels");
+        loadButton.setTooltip ("Put this group on the live faders, to change it and store it again");
+        storeButton.onClick = [this] { store (true); };
+        addButton.onClick = [this] { store (false); };
+        loadButton.onClick = [this]
+        {
+            auto* g = group();
+            if (g == nullptr || ctx.dmx == nullptr)
+                return;
+            ctx.dmx->releaseAll();
+            for (auto& [ch, v] : g->values)
+                ctx.dmx->setLive (ch, v);
+        };
+        clearButton.onClick = [this]
+        {
+            if (auto* t = track(); t != nullptr && key >= 0)
+            {
+                ctx.project.beginEdit ("Clear DMX Group");
+                t->dmxGroups.erase (key);
+                ctx.project.changed (true);
+            }
+        };
+        help.setFont (theme::font (11.0f));
+        help.setColour (juce::Label::textColourId, theme::textDim);
+        help.setJustificationType (juce::Justification::topLeft);
+        help.setText ("Set faders, then Store. Draw notes on this key (double-click) to switch the group on; "
+                      "velocity is its intensity. With the track selected, play the key on a MIDI keyboard to fire it live.",
+                      juce::dontSendNotification);
+        addAndMakeVisible (help);
+        refresh();
+    }
+
+    Track* track()
+    {
+        Track* t = nullptr;
+        ctx.project.findRegion (owner.regionId, &t);
+        return t != nullptr && t->type == Track::Type::dmx ? t : nullptr;
+    }
+
+    DmxGroup* group()
+    {
+        auto* t = track();
+        if (t == nullptr || key < 0)
+            return nullptr;
+        auto it = t->dmxGroups.find (key);
+        return it != t->dmxGroups.end() ? &it->second : nullptr;
+    }
+
+    void setKey (int k) { key = k; refresh(); }
+
+    void refresh()
+    {
+        auto* t = track();
+        const bool ok = t != nullptr && key >= 0;
+        title.setText (ok ? "Key " + juce::MidiMessage::getMidiNoteName (key, true, true, 3) : juce::String ("Choose a key"),
+                       juce::dontSendNotification);
+        auto* g = group();
+        if (! name.hasKeyboardFocus (true))
+            name.setText (g != nullptr ? g->name : juce::String(), false);
+        for (juce::Component* c : { (juce::Component*) &name, (juce::Component*) &storeButton, (juce::Component*) &addButton })
+            c->setEnabled (ok);
+        loadButton.setEnabled (g != nullptr && ! g->isEmpty());
+        clearButton.setEnabled (g != nullptr);
+        list.updateContent();
+        list.repaint();
+    }
+
+    void store (bool replace)
+    {
+        auto* t = track();
+        if (t == nullptr || key < 0 || ctx.dmx == nullptr)
+            return;
+        if (! ctx.dmx->hasLiveValues())
+        {
+            if (ctx.showMessage)
+                ctx.showMessage ("Move some faders first: the group stores the channels you have set by hand.");
+            return;
+        }
+        ctx.project.beginEdit ("Store DMX Group");
+        auto& g = t->dmxGroups[key];
+        std::map<int, int> values;
+        if (! replace)
+            for (auto& [ch, v] : g.values)
+                values[ch] = v;
+        for (int ch = 1; ch <= DmxOutput::numChannels; ++ch)
+            if (const int v = ctx.dmx->getLive (ch); v >= 0)
+                values[ch] = v;
+        g.values.assign (values.begin(), values.end());
+        ctx.project.changed (true);
+        ctx.dmx->releaseAll();   // the group now holds the look
+    }
+
+    int getNumRows() override { auto* g = group(); return g != nullptr ? (int) g->values.size() : 0; }
+
+    void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
+    {
+        auto* grp = group();
+        if (grp == nullptr || row >= (int) grp->values.size())
+            return;
+        auto [ch, v] = grp->values[(size_t) row];
+        if (selected)
+            g.fillAll (juce::Colour (0xff3d6fb0));
+        g.setColour (theme::lcdText);
+        g.setFont (theme::font (11.5f));
+        g.drawText ("Ch " + juce::String (ch), 6, 0, 60, h, juce::Justification::centredLeft);
+        g.drawText (juce::String (v), 66, 0, 40, h, juce::Justification::centredRight);
+        auto bar = juce::Rectangle<int> (114, 5, juce::jmax (0, w - 120), h - 10);
+        g.setColour (theme::panelLight);
+        g.fillRect (bar);
+        g.setColour (juce::Colour (0xffd9a23f));
+        g.fillRect (bar.withWidth (bar.getWidth() * v / 255));
+    }
+
+    void listBoxItemClicked (int row, const juce::MouseEvent& e) override
+    {
+        auto* grp = group();
+        if (grp == nullptr || row >= (int) grp->values.size() || ! e.mods.isPopupMenu())
+            return;
+        juce::PopupMenu m;
+        m.addItem (1, "Remove Channel " + juce::String (grp->values[(size_t) row].first));
+        m.showMenuAsync (juce::PopupMenu::Options(), [this, row] (int r)
+        {
+            auto* g2 = group();
+            if (r != 1 || g2 == nullptr || row >= (int) g2->values.size())
+                return;
+            ctx.project.beginEdit ("Remove DMX Channel");
+            g2->values.erase (g2->values.begin() + row);
+            ctx.project.changed (true);
+        });
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::panel);
+        g.setColour (theme::outline);
+        g.drawVerticalLine (0, 0.0f, (float) getHeight());
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (8, 6);
+        title.setBounds (r.removeFromTop (20));
+        nameLabel.setBounds (r.removeFromTop (14));
+        name.setBounds (r.removeFromTop (24));
+        r.removeFromTop (6);
+        auto b1 = r.removeFromTop (24);
+        storeButton.setBounds (b1.removeFromLeft (b1.getWidth() / 2 - 2));
+        b1.removeFromLeft (4);
+        addButton.setBounds (b1);
+        r.removeFromTop (4);
+        auto b2 = r.removeFromTop (24);
+        loadButton.setBounds (b2.removeFromLeft (b2.getWidth() / 2 - 2));
+        b2.removeFromLeft (4);
+        clearButton.setBounds (b2);
+        r.removeFromTop (6);
+        help.setBounds (r.removeFromBottom (juce::jmin (70, r.getHeight() / 3)));
+        list.setBounds (r);
+    }
+
+private:
+    DmxEditor& owner;
+    EditorContext& ctx;
+    int key = -1;
+    juce::Label title, nameLabel { {}, "Group name" }, help;
+    juce::TextEditor name;
+    juce::ListBox list;
+    juce::TextButton storeButton { "Store Faders" }, addButton { "Add Faders" }, loadButton { "Load to Faders" },
+                     clearButton { "Clear" };
+};
+
 //==============================================================================
 DmxEditor::DmxEditor (EditorContext& c) : ctx (c)
 {
@@ -365,6 +569,46 @@ DmxEditor::DmxEditor (EditorContext& c) : ctx (c)
         addAndMakeVisible (faders.add (new Fader (ctx)));
     setPage (0);
 
+    roll = std::make_unique<PianoRoll> (ctx, true);
+    groups = std::make_unique<GroupPanel> (*this, ctx);
+    roll->onKeySelected = [this] (int note) { groups->setKey (note); };
+    roll->onKeyDoubleClicked = [this] (int note)
+    {
+        // Double-click a key's name: rename its group.
+        Track* t = nullptr;
+        ctx.project.findRegion (regionId, &t);
+        if (t == nullptr)
+            return;
+        auto* w = new juce::AlertWindow ("Name DMX Group", "Key " + juce::MidiMessage::getMidiNoteName (note, true, true, 3),
+                                         juce::MessageBoxIconType::NoIcon, this);
+        w->addTextEditor ("name", t->dmxGroups.count (note) > 0 ? t->dmxGroups[note].name : juce::String());
+        w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        const auto trackId = t->id;
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, note, trackId] (int res)
+        {
+            auto* tr = ctx.project.findTrack (trackId);
+            if (res != 1 || tr == nullptr)
+                return;
+            ctx.project.beginEdit ("Rename DMX Group");
+            tr->dmxGroups[note].name = w->getTextEditorContents ("name").trim();
+            ctx.project.changed (true);
+        }), true);
+    };
+    addChildComponent (*roll);
+    addChildComponent (*groups);
+    for (auto* b : { &rollTab, &lanesTab })
+    {
+        b->setColour (juce::TextButton::buttonColourId, theme::panelLight);
+        b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3d6fb0));
+        addAndMakeVisible (*b);
+    }
+    rollTab.setTooltip ("Notes: each key is a group of faders");
+    lanesTab.setTooltip ("Lanes: one per DMX channel, with points");
+    rollTab.onClick = [this] { setView (View::pianoRoll); };
+    lanesTab.onClick = [this] { setView (View::lanes); };
+    setView (View::pianoRoll);
+
     ctx.project.addListener (this);
     ctx.addChangeListener (this);
     startTimerHz (15);
@@ -384,15 +628,36 @@ Region* DmxEditor::region()
 
 void DmxEditor::showRegion (const juce::String& id)
 {
+    const bool changedRegion = id != regionId;
     regionId = id;
+    roll->showRegion (id);
+    // A region drawn with lanes (and no notes) opens in the lanes view.
+    if (changedRegion)
+        if (auto* r = region())
+            setView (! r->dmxLanes.empty() && r->notes.empty() ? View::lanes : View::pianoRoll);
     updateToolbar();
     lanes->update();
+    groups->refresh();
+}
+
+void DmxEditor::setView (View v)
+{
+    view = v;
+    rollTab.setToggleState (v == View::pianoRoll, juce::dontSendNotification);
+    lanesTab.setToggleState (v == View::lanes, juce::dontSendNotification);
+    roll->setVisible (v == View::pianoRoll);
+    groups->setVisible (v == View::pianoRoll);
+    viewport.setVisible (v == View::lanes);
+    addButton.setVisible (v == View::lanes);
+    snapshotButton.setVisible (v == View::lanes);
+    resized();
 }
 
 void DmxEditor::projectChanged (bool)
 {
     updateToolbar();
     lanes->update();
+    groups->refresh();
 }
 
 void DmxEditor::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -400,7 +665,10 @@ void DmxEditor::changeListenerCallback (juce::ChangeBroadcaster*)
     // Follow the selection: a newly selected DMX region opens here.
     Track* owner = nullptr;
     if (auto* r = ctx.firstSelectedRegion (&owner); r != nullptr && r->kind == Region::Kind::dmx && r->id != regionId)
+    {
+        ctx.dmxRegionId = r->id;
         showRegion (r->id);
+    }
 }
 
 void DmxEditor::timerCallback()
@@ -514,11 +782,17 @@ void DmxEditor::resized()
 {
     auto r = getLocalBounds();
     auto bar = r.removeFromTop (32).reduced (6, 4);
-    title.setBounds (bar.removeFromLeft (220));
-    addButton.setBounds (bar.removeFromLeft (120));
-    bar.removeFromLeft (6);
-    snapshotButton.setBounds (bar.removeFromLeft (180));
-    bar.removeFromLeft (6);
+    title.setBounds (bar.removeFromLeft (200));
+    rollTab.setBounds (bar.removeFromLeft (84));
+    lanesTab.setBounds (bar.removeFromLeft (60));
+    bar.removeFromLeft (10);
+    if (view == View::lanes)
+    {
+        addButton.setBounds (bar.removeFromLeft (120));
+        bar.removeFromLeft (6);
+        snapshotButton.setBounds (bar.removeFromLeft (180));
+        bar.removeFromLeft (6);
+    }
     releaseButton.setBounds (bar.removeFromLeft (120));
     bar.removeFromLeft (6);
     settingsButton.setBounds (bar.removeFromLeft (110));
@@ -532,6 +806,11 @@ void DmxEditor::resized()
     for (auto* f : faders)
         f->setBounds (faderArea.removeFromLeft (34));
 
+    if (view == View::pianoRoll)
+    {
+        groups->setBounds (r.removeFromRight (240));
+        roll->setBounds (r);
+    }
     viewport.setBounds (r);
     lanes->setSize (viewport.getMaximumVisibleWidth(), lanes->getHeight());
     lanes->update();

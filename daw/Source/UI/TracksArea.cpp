@@ -927,7 +927,24 @@ private:
                 path.lineTo (content.getRight(), yOf (lane.points.back().value));
                 g.strokePath (path, juce::PathStrokeType (1.1f));
             }
-            if (r.dmxLanes.empty())
+            if (! r.notes.empty())
+            {
+                // Notes (fader groups) as bars, like a MIDI region.
+                int lo = 127, hi = 0;
+                for (auto& n : r.notes) { lo = juce::jmin (lo, n.note); hi = juce::jmax (hi, n.note); }
+                lo -= 1; hi += 1;
+                const float noteH = juce::jlimit (1.5f, 5.0f, content.getHeight() / (float) (hi - lo + 1));
+                g.setColour (juce::Colours::white.withAlpha (0.9f));
+                for (auto& n : r.notes)
+                {
+                    if (n.startBeat >= r.lengthBeats)
+                        continue;
+                    const float y = content.getBottom() - (float) (n.note - lo + 1) / (float) (hi - lo + 1) * content.getHeight();
+                    g.fillRect (content.getX() + (float) n.startBeat * pxPerBeat, y,
+                                juce::jmax (2.0f, (float) n.lengthBeats * pxPerBeat - 1.0f), noteH);
+                }
+            }
+            if (r.dmxLanes.empty() && r.notes.empty())
             {
                 g.setColour (juce::Colours::white.withAlpha (0.5f));
                 g.setFont (theme::font (10.5f));

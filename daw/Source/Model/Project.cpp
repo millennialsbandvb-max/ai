@@ -197,6 +197,29 @@ Region Project::splitRegion (Region& r, double cut) const
             break;
         }
         case Region::Kind::dmx:
+        {
+            // Notes that start before the cut stay left; those that cross it are cut in two.
+            std::vector<MidiNote> left, rightNotes;
+            for (auto& n : r.notes)
+            {
+                if (n.startBeat < cut)
+                {
+                    auto a = n;
+                    if (a.startBeat + a.lengthBeats > cut)
+                    {
+                        auto b = n;
+                        b.startBeat = 0.0;
+                        b.lengthBeats = a.startBeat + a.lengthBeats - cut;
+                        rightNotes.push_back (b);
+                        a.lengthBeats = cut - a.startBeat;
+                    }
+                    left.push_back (a);
+                }
+                else { auto m = n; m.startBeat -= cut; rightNotes.push_back (m); }
+            }
+            r.notes = left;
+            right.notes = rightNotes;
+        }
             // Keep the light exactly as it was: both halves get a point at the cut.
             for (size_t i = 0; i < r.dmxLanes.size(); ++i)
             {
@@ -505,6 +528,16 @@ static void readTrackFields (Track& t, const juce::var& tv, const juce::File& ba
     t.type = type == "instrument" ? Track::Type::instrument : type == "aux" ? Track::Type::aux
            : type == "dmx" ? Track::Type::dmx : type == "video" ? Track::Type::video : Track::Type::audio;
     t.dmxUniverse = tv.hasProperty ("dmxUniverse") ? juce::jmax (1, (int) tv["dmxUniverse"]) : 1;
+    t.dmxGroups.clear();
+    if (auto* groups = tv["dmxGroups"].getArray())
+        for (auto& gv : *groups)
+        {
+            auto& g = t.dmxGroups[juce::jlimit (0, 127, (int) gv["note"])];
+            g.name = gv["name"].toString();
+            if (auto* vals = gv["values"].getArray())
+                for (auto& vv : *vals)
+                    g.values.push_back ({ juce::jlimit (1, 512, (int) vv[0]), juce::jlimit (0, 255, (int) vv[1]) });
+        }
     t.videoDisplay = juce::jmax (0, (int) tv["videoDisplay"]);
     t.videoOpacity = tv.hasProperty ("videoOpacity") ? (float) (double) tv["videoOpacity"] : 1.0f;
     t.name = tv["name"].toString();
@@ -671,6 +704,11 @@ juce::var regionToVar (const Region& r, const juce::File& base)
             lanes.add (juce::var (lo));
         }
         o->setProperty ("lanes", lanes);
+        juce::Array<juce::var> notes;
+        for (auto& n : r.notes)
+            notes.add (juce::Array<juce::var> { n.startBeat, n.lengthBeats, n.note, n.velocity, n.channel });
+        if (! notes.isEmpty())
+            o->setProperty ("notes", notes);
     }
     else
     {
@@ -725,7 +763,7 @@ Region regionFromVar (const juce::var& v, const juce::File& base)
                 r.dmxLanes.push_back (l);
             }
     }
-    else if (auto* notes = v["notes"].getArray())
+    if (auto* notes = v["notes"].getArray(); notes != nullptr && (r.kind == Region::Kind::midi || r.kind == Region::Kind::dmx))
     {
         for (auto& nv : *notes)
         {
@@ -764,7 +802,25 @@ static juce::var trackToVar (const Track& t, const juce::File& base, bool includ
     o->setProperty ("type", t.type == Track::Type::instrument ? "instrument" : t.type == Track::Type::aux ? "aux"
                           : t.type == Track::Type::dmx ? "dmx" : t.type == Track::Type::video ? "video" : "audio");
     if (t.type == Track::Type::dmx)
+    {
         o->setProperty ("dmxUniverse", t.dmxUniverse);
+        juce::Array<juce::var> groups;
+        for (auto& [note, g] : t.dmxGroups)
+        {
+            if (g.isEmpty() && g.name.isEmpty())
+                continue;
+            auto* go = new juce::DynamicObject();
+            go->setProperty ("note", note);
+            go->setProperty ("name", g.name);
+            juce::Array<juce::var> vals;
+            for (auto& [ch, v] : g.values)
+                vals.add (juce::Array<juce::var> { ch, v });
+            go->setProperty ("values", vals);
+            groups.add (juce::var (go));
+        }
+        if (! groups.isEmpty())
+            o->setProperty ("dmxGroups", groups);
+    }
     if (t.type == Track::Type::video)
     {
         o->setProperty ("videoDisplay", t.videoDisplay);

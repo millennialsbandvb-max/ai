@@ -109,6 +109,7 @@ public:
     {
         selectedTrackId = t != nullptr ? t->id : juce::String();
         engine.setSelectedTrack (t);
+        if (onSelectedTrackChanged) onSelectedTrackChanged (t);
         sendChangeMessage();
     }
 
@@ -125,6 +126,7 @@ public:
         {
             selectedTrackId = owner->id;
             engine.setSelectedTrack (owner);
+            if (onSelectedTrackChanged) onSelectedTrackChanged (owner);
         }
         sendChangeMessage();
     }
@@ -178,6 +180,7 @@ public:
     }
 
     // Set by the main component.
+    std::function<void (Track*)> onSelectedTrackChanged;
     std::function<void()> openPianoRoll;
     std::function<void()> openDmxEditor;
     std::function<void()> showDmxSettings;

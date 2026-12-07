@@ -36,16 +36,28 @@ public:
     void releaseAll();
     bool hasLiveValues() const;
 
+    // DMX piano roll: a group shown while its key is held in the editor.
+    void setPreview (const std::vector<std::pair<int, int>>& values);   // empty = none
+
+    // Notes played on a MIDI keyboard switch on the groups of this DMX track
+    // (the selected one), as they would play from a region.
+    void setThruTrack (const juce::String& trackId);
+
     Frame getLastFrame() const;   // what was last sent (or would be, with no interface)
 
     // ---- the parts the tests use
     struct Show
     {
-        struct RegionData { double start = 0, end = 0; std::vector<DmxLane> lanes; };
+        struct NoteData { double start = 0, end = 0; float velocity = 1.0f; std::vector<std::pair<int, int>> values; };
+        struct RegionData { double start = 0, end = 0; std::vector<DmxLane> lanes; std::vector<NoteData> notes; };
         struct TrackData { int universe = 1; std::vector<RegionData> regions; };
         std::vector<TrackData> tracks;   // only tracks that should sound: mutes and solos applied
+        std::map<int, std::vector<std::pair<int, int>>> thruGroups;   // the selected DMX track's groups
     };
-    static Show makeShow (const Project&);
+    static Show makeShow (const Project&, const juce::String& thruTrackId = {});
+    // Live notes (note -> velocity 0..1) lit through the thru track's groups.
+    static void renderNotes (const std::map<int, std::vector<std::pair<int, int>>>& groups,
+                             const std::map<int, float>& held, Frame& out);
     static void render (const Show&, double beat, Frame& out);
     static std::vector<juce::uint8> enttecPacket (const Frame&);   // "Output Only Send DMX Packet" (label 6)
 
@@ -65,6 +77,9 @@ private:
     juce::String wantedPort, status;
     Frame lastFrame {};
     std::array<std::atomic<int>, numChannels> live;
+    std::vector<std::pair<int, int>> preview;      // guarded by lock
+    juce::String thruTrackId;                      // message thread
+    std::map<int, float> heldNotes;                // DMX thread
     juce::uint32 lastRetry = 0;
 };
 

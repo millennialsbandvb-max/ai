@@ -487,6 +487,19 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
 
     liveMidiBuffer.clear();
     midiCollector.removeNextBlockOfMessages (liveMidiBuffer, numSamples);
+    if (dmxThru.load() && ! performMode.load())
+        for (const auto meta : liveMidiBuffer)
+        {
+            const auto m = meta.getMessage();
+            if (! m.isNoteOnOrOff())
+                continue;
+            int start1, size1, start2, size2;
+            dmxNoteFifo.prepareToWrite (1, start1, size1, start2, size2);
+            if (size1 + size2 < 1)
+                break;
+            dmxNoteData[(size_t) (size1 > 0 ? start1 : start2)] = { m.getNoteNumber(), m.getFloatVelocity(), m.isNoteOn() };
+            dmxNoteFifo.finishedWrite (1);
+        }
     if (performMode.load() && ! liveMidiBuffer.isEmpty())
     {
         // Controllers and program changes go to the screen controls too.
@@ -1276,6 +1289,17 @@ std::vector<AudioEngine::ControlMessage> AudioEngine::takeControlMessages()
     for (int i = 0; i < size1; ++i) result.push_back (controlFifoData[(size_t) (start1 + i)]);
     for (int i = 0; i < size2; ++i) result.push_back (controlFifoData[(size_t) (start2 + i)]);
     controlFifo.finishedRead (size1 + size2);
+    return result;
+}
+
+std::vector<AudioEngine::NoteMessage> AudioEngine::takeDmxNotes()
+{
+    std::vector<NoteMessage> result;
+    int start1, size1, start2, size2;
+    dmxNoteFifo.prepareToRead (dmxNoteFifo.getNumReady(), start1, size1, start2, size2);
+    for (int i = 0; i < size1; ++i) result.push_back (dmxNoteData[(size_t) (start1 + i)]);
+    for (int i = 0; i < size2; ++i) result.push_back (dmxNoteData[(size_t) (start2 + i)]);
+    dmxNoteFifo.finishedRead (size1 + size2);
     return result;
 }
 

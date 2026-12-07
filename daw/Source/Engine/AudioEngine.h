@@ -71,6 +71,12 @@ public:
     // Controllers mapped to screen controls are kept from the instruments.
     void setControllerBlocked (int cc, bool blocked) { if (cc >= 0 && cc < 128) blockedCC[(size_t) cc].store (blocked); }
     void clearBlockedControllers() { for (auto& b : blockedCC) b.store (false); }
+    // DMX piano roll: while a DMX track is selected, notes from the keyboard
+    // are passed to the DMX output (which lights that track's groups).
+    void setDmxThru (bool on) { dmxThru.store (on); }
+    struct NoteMessage { int note; float velocity; bool on; };
+    std::vector<NoteMessage> takeDmxNotes();   // called from one thread only (the DMX output)
+
     // Plays MIDI as if from a keyboard (the on-screen keyboard).
     void injectMidi (const juce::MidiMessage& m);
 
@@ -235,7 +241,9 @@ private:
     std::atomic<bool> playing { false }, recording { false }, metronome { false }, allNotesOff { false };
     std::atomic<float> masterGain { 1.0f }, masterPeakL { 0.0f }, masterPeakR { 0.0f };
     std::atomic<TrackLive*> selectedLive { nullptr };
-    std::atomic<bool> performMode { false };
+    std::atomic<bool> performMode { false }, dmxThru { false };
+    juce::AbstractFifo dmxNoteFifo { 1024 };
+    std::vector<NoteMessage> dmxNoteData = std::vector<NoteMessage> (1024);
     std::array<std::atomic<bool>, 128> blockedCC {};
     juce::AbstractFifo controlFifo { 1024 };
     std::vector<ControlMessage> controlFifoData = std::vector<ControlMessage> (1024);

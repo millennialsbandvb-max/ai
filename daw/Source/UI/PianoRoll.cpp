@@ -1,4 +1,5 @@
 #include "PianoRoll.h"
+#include "../Dmx/DmxOutput.h"
 
 namespace thinkin
 {
@@ -9,8 +10,10 @@ static bool isBlackKey (int note)
     return n == 1 || n == 3 || n == 6 || n == 8 || n == 10;
 }
 
-PianoRoll::PianoRoll (EditorContext& c) : ctx (c)
+PianoRoll::PianoRoll (EditorContext& c, bool forDmx) : ctx (c), dmxMode (forDmx)
 {
+    if (dmxMode)
+        keyWidth = 150;
     setWantsKeyboardFocus (true);
     title.setFont (theme::font (12.5f, true));
     addAndMakeVisible (title);
@@ -52,6 +55,11 @@ PianoRoll::PianoRoll (EditorContext& c) : ctx (c)
                 r->notes[(size_t) i].velocity = (float) velocity.getValue() / 127.0f;
         ctx.project.changed (true);
     };
+    if (dmxMode)
+    {
+        velocityLabel.setText ("Intensity", juce::dontSendNotification);
+        velocity.setTooltip ("How bright the note's group is: 127 = the group's values as stored");
+    }
     velocityLabel.setFont (theme::font (11.5f));
     velocityLabel.setColour (juce::Label::textColourId, theme::textDim);
     addAndMakeVisible (velocity);
@@ -59,7 +67,7 @@ PianoRoll::PianoRoll (EditorContext& c) : ctx (c)
 
     ctx.project.addListener (this);
     ctx.addChangeListener (this);
-    showRegion (ctx.pianoRollRegionId);
+    showRegion (dmxMode ? ctx.dmxRegionId : ctx.pianoRollRegionId);
     startTimerHz (30);
 }
 
@@ -72,6 +80,13 @@ PianoRoll::~PianoRoll()
 
 void PianoRoll::changeListenerCallback (juce::ChangeBroadcaster*)
 {
+    if (dmxMode)
+    {
+        if (ctx.selectedRegions.size() == 1)
+            if (auto* r = ctx.project.findRegion (*ctx.selectedRegions.begin()); r != nullptr && r->kind == Region::Kind::dmx && r->id != regionId)
+                showRegion (r->id);
+        return;
+    }
     if (ctx.pianoRollRegionId != regionId)
         showRegion (ctx.pianoRollRegionId);
     else if (ctx.selectedRegions.size() == 1)
@@ -86,11 +101,37 @@ void PianoRoll::changeListenerCallback (juce::ChangeBroadcaster*)
 void PianoRoll::showRegion (const juce::String& id)
 {
     regionId = id;
-    ctx.pianoRollRegionId = id;
+    if (! dmxMode)
+        ctx.pianoRollRegionId = id;
     selected.clear();
     if (auto* r = region())
     {
         scrollBeats = juce::jmax (0.0, r->startBeat - 0.5);
+        if (dmxMode && grid().getWidth() > 100)
+        {
+            // Show the whole region, so a song section's looks are all in view.
+            pixelsPerBeat = juce::jlimit (10.0, 800.0, (grid().getWidth() - 20) / (r->lengthBeats + 0.5));
+            scrollBeats = juce::jmax (0.0, r->startBeat - 0.25);
+        }
+        if (dmxMode && selectedKey < 0)
+            if (auto* t = owner())
+                for (auto& [note, g] : t->dmxGroups)
+                    if (! g.isEmpty())
+                    {
+                        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PianoRoll> (this), n = note]
+                                                         { if (safe != nullptr && safe->selectedKey < 0) safe->setSelectedKey (n); });
+                        break;
+                    }
+        if (dmxMode && r->notes.empty())
+        {
+            // Start at the groups: the highest one that is set up, or C3.
+            int hi = 64;
+            if (auto* t = owner())
+                for (auto& [note, g] : t->dmxGroups)
+                    if (! g.isEmpty() || g.name.isNotEmpty())
+                        hi = juce::jmax (hi, note + 4);
+            scrollNote = juce::jmin (127, hi);
+        }
         if (! r->notes.empty())
         {
             int hi = 0;
@@ -106,15 +147,31 @@ void PianoRoll::showRegion (const juce::String& id)
 Region* PianoRoll::region()
 {
     auto* r = ctx.project.findRegion (regionId);
-    return r != nullptr && r->kind == Region::Kind::midi ? r : nullptr;
+    return r != nullptr && r->kind == (dmxMode ? Region::Kind::dmx : Region::Kind::midi) ? r : nullptr;
+}
+
+Track* PianoRoll::owner()
+{
+    Track* t = nullptr;
+    ctx.project.findRegion (regionId, &t);
+    return t;
+}
+
+void PianoRoll::setSelectedKey (int note)
+{
+    selectedKey = note;
+    repaint (keyboard());
+    if (onKeySelected)
+        onKeySelected (note);
 }
 
 void PianoRoll::updateToolbar()
 {
     Track* t = nullptr;
     auto* r = ctx.project.findRegion (regionId, &t);
-    title.setText (r != nullptr ? "  Piano Roll: " + r->name + (t != nullptr ? "  (" + t->name + ")" : juce::String())
-                                : "  Piano Roll: double-click a MIDI region to edit it",
+    const juce::String what = dmxMode ? "  DMX Piano Roll: " : "  Piano Roll: ";
+    title.setText (r != nullptr && region() != nullptr ? what + r->name + (t != nullptr ? "  (" + t->name + ")" : juce::String())
+                                : what + (dmxMode ? "click a DMX region" : "double-click a MIDI region to edit it"),
                    juce::dontSendNotification);
     const bool hasSelection = r != nullptr && ! selected.empty() && *selected.begin() < (int) r->notes.size();
     velocity.setEnabled (hasSelection);
@@ -165,6 +222,18 @@ void PianoRoll::previewNote (int note, bool on)
 {
     if (note < 0)
         return;
+    if (dmxMode)
+    {
+        // Show the key's group on the lights while it is held.
+        if (ctx.dmx == nullptr)
+            return;
+        std::vector<std::pair<int, int>> values;
+        if (auto* t = owner(); t != nullptr && on)
+            if (auto g = t->dmxGroups.find (note); g != t->dmxGroups.end())
+                values = g->second.values;
+        ctx.dmx->setPreview (values);
+        return;
+    }
     const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
     auto msg = on ? juce::MidiMessage::noteOn (1, note, 0.8f) : juce::MidiMessage::noteOff (1, note);
     msg.setTimeStamp (now);
@@ -252,7 +321,8 @@ void PianoRoll::paint (juce::Graphics& g)
         {
             g.setColour (theme::textDim);
             g.setFont (theme::font (14.0f));
-            g.drawText ("Double-click a MIDI region (or an empty instrument track lane) to edit notes here.",
+            g.drawText (dmxMode ? "Click a DMX region to draw notes. Each key is a group of faders: pick one on the left and store faders in it."
+                                : "Double-click a MIDI region (or an empty instrument track lane) to edit notes here.",
                         gr, juce::Justification::centred);
         }
     }
@@ -280,6 +350,41 @@ void PianoRoll::paint (juce::Graphics& g)
     auto kb = keyboard();
     juce::Graphics::ScopedSaveState s (g);
     g.reduceClipRegion (kb);
+    if (dmxMode)
+    {
+        // A list of groups: a narrow key, then the group's name.
+        auto* t = owner();
+        const auto colour = t != nullptr ? t->colour : juce::Colour (0xffd9a23f);
+        for (int note = 127; note >= 0; --note)
+        {
+            const int y = noteToY (note);
+            if (y > kb.getBottom() || y + noteHeight < kb.getY())
+                continue;
+            const DmxGroup* grp = nullptr;
+            if (t != nullptr)
+                if (auto it = t->dmxGroups.find (note); it != t->dmxGroups.end())
+                    grp = &it->second;
+            const bool used = grp != nullptr && ! grp->isEmpty();
+            auto row = juce::Rectangle<int> (kb.getX(), y, kb.getWidth(), noteHeight);
+            g.setColour (note == selectedKey ? juce::Colour (0xff3d6fb0)
+                         : used ? colour.withAlpha (0.35f) : (isBlackKey (note) ? juce::Colour (0xff222224) : juce::Colour (0xff2e2e31)));
+            g.fillRect (row);
+            auto key = row.removeFromLeft (14);
+            g.setColour (note == previewing ? juce::Colour (0xff7fb2ec) : (isBlackKey (note) ? juce::Colour (0xff1a1a1a) : juce::Colour (0xffe8e8ea)));
+            g.fillRect (key.reduced (0, 1));
+            g.setColour (juce::Colour (0xff18181a));
+            g.drawHorizontalLine (y + noteHeight - 1, (float) kb.getX(), (float) kb.getRight());
+            g.setFont (theme::font (9.5f, used));
+            g.setColour (used || note == selectedKey ? theme::text : theme::textDim);
+            juce::String text = juce::MidiMessage::getMidiNoteName (note, true, true, 3);
+            if (grp != nullptr && grp->name.isNotEmpty())
+                text << "  " << grp->name;
+            else if (used)
+                text << "  (" << (int) grp->values.size() << " ch)";
+            g.drawText (text, row.reduced (4, 0), juce::Justification::centredLeft);
+        }
+        return;
+    }
     for (int note = 127; note >= 0; --note)
     {
         const int y = noteToY (note);
@@ -302,6 +407,11 @@ void PianoRoll::paint (juce::Graphics& g)
 
 void PianoRoll::resized()
 {
+    if (dmxMode && getWidth() > 0 && lastWidth == 0 && region() != nullptr)
+    {
+        lastWidth = getWidth();
+        showRegion (regionId);   // now the width is known: fit the region
+    }
     auto bar = getLocalBounds().removeFromTop (toolbarHeight).reduced (4, 4);
     title.setBounds (bar.removeFromLeft (juce::jmin (420, bar.getWidth() / 2)));
     gridBox.setBounds (bar.removeFromLeft (110));
@@ -321,6 +431,14 @@ void PianoRoll::mouseDown (const juce::MouseEvent& e)
 
     if (keyboard().contains (e.getPosition()))
     {
+        if (dmxMode)
+            setSelectedKey (juce::jlimit (0, 127, yToNote (e.y)));
+        if (dmxMode && e.getNumberOfClicks() > 1)
+        {
+            if (onKeyDoubleClicked)
+                onKeyDoubleClicked (selectedKey);
+            return;
+        }
         previewing = yToNote (e.y);
         previewNote (previewing, true);
         repaint (keyboard());
@@ -348,6 +466,8 @@ void PianoRoll::mouseDown (const juce::MouseEvent& e)
         grabBeatOffset = xToBeat (e.x) - (r->startBeat + r->notes[(size_t) hit].startBeat);
         previewing = r->notes[(size_t) hit].note;
         previewNote (previewing, true);
+        if (dmxMode)
+            setSelectedKey (previewing);
         updateToolbar();
     }
     else if (ctx.tool == EditorContext::Tool::pencil)
@@ -372,7 +492,7 @@ void PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
     n.startBeat = juce::jmax (0.0, std::floor ((xToBeat (e.x) - r->startBeat) / q) * q);
     n.lengthBeats = q;
     n.note = juce::jlimit (0, 127, yToNote (e.y));
-    n.velocity = 0.8f;
+    n.velocity = dmxMode ? 1.0f : 0.8f;   // DMX: full intensity
     ctx.project.beginEdit ("Add Note");
     r->notes.push_back (n);
     if (n.startBeat + n.lengthBeats > r->lengthBeats)
@@ -384,6 +504,8 @@ void PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
     editStarted = true;
     previewing = n.note;
     previewNote (previewing, true);
+    if (dmxMode)
+        setSelectedKey (n.note);
     ctx.project.changed (true);
 }
 

@@ -179,6 +179,15 @@ lane per DMX channel (1-512), with points drawn in the **DMX Editor**
 points and hold after the last one, so a cue sits on the timeline like any
 region: move, copy, split, loop and mute it.
 
+- **DMX piano roll** (the editor's *Piano Roll* tab): every key is a
+  **group of faders** (a look). Pick a key on the left, set the live faders,
+  press **Store Faders** (or *Add Faders* to add channels), and name it
+  (double-click the key). Then draw notes on that key: while a note plays,
+  its group is on, and the note's velocity is its intensity. Groups belong to
+  the track, so every region on it shares them; notes and lanes merge
+  highest-takes-precedence. Hold a key on the left to see its look on the
+  lights, and with the DMX track selected, play the keys on a MIDI keyboard
+  to fire the looks live. *Lanes* is the per-channel view.
 - Output: an **Enttec DMX USB Pro** (or a compatible "USB Pro" widget), picked
   under *thinkin > Settings > DMX Output...*. Windows sees it as a COM port once FTDI's
   **VCP driver** is installed (Device Manager > Ports should list "USB Serial

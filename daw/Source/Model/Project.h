@@ -38,6 +38,15 @@ struct DmxLane
     int valueAt (double beat) const;
 };
 
+// DMX piano roll: a note number on a DMX track stands for a group of faders
+// (channel -> value). While a note plays, its group is on, scaled by velocity.
+struct DmxGroup
+{
+    juce::String name;
+    std::vector<std::pair<int, int>> values;   // channel 1..512, value 0..255
+    bool isEmpty() const { return values.empty(); }
+};
+
 struct Region
 {
     enum class Kind { audio, midi, dmx, video };
@@ -59,7 +68,8 @@ struct Region
     // MIDI regions
     std::vector<MidiNote> notes;
 
-    // DMX regions
+    // DMX regions: lanes of channel values, and notes that switch on a group
+    // of channel values (the track's DmxGroup for that note number).
     std::vector<DmxLane> dmxLanes;
     DmxLane* findLane (int channel);
 
@@ -189,6 +199,7 @@ struct Track
     // dmx: universe (1 = the Enttec's output). video: where the picture goes,
     // 0 = the Movie window only, n = full screen on display n.
     int dmxUniverse = 1;
+    std::map<int, DmxGroup> dmxGroups;   // dmx: note number -> group of faders
     int videoDisplay = 0;
     float videoOpacity = 1.0f;
 

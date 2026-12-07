@@ -111,7 +111,7 @@ DmxOutput::Frame DmxOutput::getLastFrame() const
     return lastFrame;
 }
 
-DmxOutput::Show DmxOutput::makeShow (const Project& p)
+DmxOutput::Show DmxOutput::makeShow (const Project& p, const juce::String& thruTrackId)
 {
     Show s;
     bool anySolo = false;
@@ -119,13 +119,30 @@ DmxOutput::Show DmxOutput::makeShow (const Project& p)
         anySolo = anySolo || (t->type == Track::Type::dmx && t->solo);
     for (auto& t : p.tracks)
     {
+        if (t->type == Track::Type::dmx && t->id == thruTrackId)
+            for (auto& [note, g] : t->dmxGroups)
+                if (! g.isEmpty())
+                    s.thruGroups[note] = g.values;
         if (t->type != Track::Type::dmx || t->mute || (anySolo && ! t->solo))
             continue;
         Show::TrackData td;
         td.universe = t->dmxUniverse;
         for (auto& r : t->regions)
-            if (r.kind == Region::Kind::dmx && ! r.muted && ! r.dmxLanes.empty())
-                td.regions.push_back ({ r.startBeat, r.endBeat(), r.dmxLanes });
+        {
+            if (r.kind != Region::Kind::dmx || r.muted || (r.dmxLanes.empty() && r.notes.empty()))
+                continue;
+            Show::RegionData rd { r.startBeat, r.endBeat(), r.dmxLanes, {} };
+            for (auto& n : r.notes)
+            {
+                auto g = t->dmxGroups.find (n.note);
+                if (g == t->dmxGroups.end() || g->second.isEmpty() || n.startBeat >= r.lengthBeats)
+                    continue;
+                rd.notes.push_back ({ r.startBeat + n.startBeat,
+                                      juce::jmin (r.endBeat(), r.startBeat + n.startBeat + n.lengthBeats),
+                                      n.velocity, g->second.values });
+            }
+            td.regions.push_back (std::move (rd));
+        }
         s.tracks.push_back (std::move (td));
     }
     return s;
@@ -134,6 +151,14 @@ DmxOutput::Show DmxOutput::makeShow (const Project& p)
 void DmxOutput::render (const Show& s, double beat, Frame& out)
 {
     out.fill (0);
+    auto merge = [&out] (int channel, int value)
+    {
+        if (channel >= 1 && channel <= numChannels)
+        {
+            auto& v = out[(size_t) channel - 1];
+            v = (juce::uint8) juce::jmax ((int) v, juce::jlimit (0, 255, value));
+        }
+    };
     for (auto& t : s.tracks)
     {
         if (t.universe != 1)   // one Enttec Pro drives one universe
@@ -143,12 +168,42 @@ void DmxOutput::render (const Show& s, double beat, Frame& out)
             if (beat < r.start || beat >= r.end)
                 continue;
             for (auto& lane : r.lanes)
-            {
-                auto& v = out[(size_t) lane.channel - 1];
-                v = (juce::uint8) juce::jmax ((int) v, lane.valueAt (beat - r.start));
-            }
+                merge (lane.channel, lane.valueAt (beat - r.start));
+            // Notes light their group, scaled by velocity (highest takes precedence).
+            for (auto& n : r.notes)
+                if (beat >= n.start && beat < n.end)
+                    for (auto& [ch, v] : n.values)
+                        merge (ch, juce::roundToInt ((float) v * n.velocity));
         }
     }
+}
+
+void DmxOutput::renderNotes (const std::map<int, std::vector<std::pair<int, int>>>& groups,
+                             const std::map<int, float>& held, Frame& out)
+{
+    for (auto& [note, velocity] : held)
+        if (auto g = groups.find (note); g != groups.end())
+            for (auto& [ch, v] : g->second)
+                if (ch >= 1 && ch <= numChannels)
+                {
+                    auto& o = out[(size_t) ch - 1];
+                    o = (juce::uint8) juce::jmax ((int) o, juce::roundToInt ((float) v * velocity));
+                }
+}
+
+void DmxOutput::setPreview (const std::vector<std::pair<int, int>>& values)
+{
+    std::lock_guard<std::mutex> g (lock);
+    preview = values;
+}
+
+void DmxOutput::setThruTrack (const juce::String& trackId)
+{
+    if (thruTrackId == trackId)
+        return;
+    thruTrackId = trackId;
+    engine.setDmxThru (trackId.isNotEmpty());
+    rebuild();
 }
 
 std::vector<juce::uint8> DmxOutput::enttecPacket (const Frame& f)
@@ -168,7 +223,7 @@ std::vector<juce::uint8> DmxOutput::enttecPacket (const Frame& f)
 
 void DmxOutput::rebuild()
 {
-    auto s = std::make_shared<const Show> (makeShow (project));
+    auto s = std::make_shared<const Show> (makeShow (project, thruTrackId));
     std::lock_guard<std::mutex> g (lock);
     show = std::move (s);
 }
@@ -185,6 +240,20 @@ void DmxOutput::run()
         Frame frame {};
         if (current != nullptr)
             render (*current, engine.getPositionBeats(), frame);
+        // Notes from the keyboard, through the selected DMX track's groups.
+        for (auto& n : engine.takeDmxNotes())
+        {
+            if (n.on && n.velocity > 0.0f) heldNotes[n.note] = n.velocity;
+            else                           heldNotes.erase (n.note);
+        }
+        if (current != nullptr && ! heldNotes.empty())
+            renderNotes (current->thruGroups, heldNotes, frame);
+        {
+            std::lock_guard<std::mutex> g (lock);
+            for (auto& [ch, v] : preview)
+                if (ch >= 1 && ch <= numChannels)
+                    frame[(size_t) ch - 1] = (juce::uint8) juce::jmax ((int) frame[(size_t) ch - 1], v);
+        }
         for (size_t i = 0; i < frame.size(); ++i)
             if (const int v = live[i].load(); v >= 0)
                 frame[i] = (juce::uint8) v;

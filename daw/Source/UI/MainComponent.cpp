@@ -62,6 +62,11 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& cm) : commands (c
     video->onThumbnailsChanged = [this] { tracksArea->repaint(); };
     ctx.openPianoRoll = [this] { showBottomPane (BottomPane::pianoRoll); };
     ctx.openDmxEditor = [this] { showBottomPane (BottomPane::dmxEditor); };
+    // Playing the keyboard with a DMX track selected lights its note groups.
+    ctx.onSelectedTrackChanged = [this] (Track* t)
+    {
+        dmx->setThruTrack (t != nullptr && t->type == Track::Type::dmx ? t->id : juce::String());
+    };
     ctx.showDmxSettings = [this] { showAudioSettings (2); };
     ctx.showMessage = [this] (const juce::String& m) { showMessage ("thinkin", m); };
     ctx.scanPlugins = [this] { showPluginManager(); };
@@ -2182,7 +2187,28 @@ void MainComponent::buildDemoProject()
             chase.dmxLanes.push_back (lane);
         }
         lights.regions.push_back (chase);
-        ctx.dmxRegionId = chase.id;
+
+        // The DMX piano roll: each key is a look.
+        lights.dmxGroups[60] = { "Blue Wash", { { 1, 0 }, { 2, 0 }, { 3, 255 }, { 4, 200 } } };
+        lights.dmxGroups[62] = { "Red Wash", { { 1, 255 }, { 2, 40 }, { 4, 200 } } };
+        lights.dmxGroups[64] = { "Spot Centre", { { 5, 255 }, { 6, 128 } } };
+        lights.dmxGroups[65] = { "Strobe", { { 7, 255 }, { 8, 220 } } };
+        lights.dmxGroups[67] = { "Blackout Haze", { { 9, 90 } } };
+        Region cues;
+        cues.id = Project::newId();
+        cues.kind = Region::Kind::dmx;
+        cues.name = "Chorus Looks";
+        cues.startBeat = 32;
+        cues.lengthBeats = 16;
+        for (int bar = 0; bar < 4; ++bar)
+        {
+            cues.notes.push_back ({ bar * 4.0, 4.0, bar % 2 == 0 ? 60 : 62, 1.0f, 1 });
+            cues.notes.push_back ({ bar * 4.0 + 2.0, 1.0, 64, 0.7f, 1 });
+        }
+        cues.notes.push_back ({ 14.0, 0.5, 65, 1.0f, 1 });
+        cues.notes.push_back ({ 14.5, 1.5, 67, 0.6f, 1 });
+        lights.regions.push_back (cues);
+        ctx.dmxRegionId = cues.id;
     }
     project.tracks[1]->volumeDb = -3.5f;
     project.tracks[1]->pan = -0.2f;
