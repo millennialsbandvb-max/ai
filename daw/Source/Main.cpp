@@ -61,7 +61,7 @@ public:
         for (auto& a : args)
             a = a.unquoted();
 
-        if (args.contains ("--check-keys"))
+        if (args.contains ("--check-keys") || args.contains ("--exercise"))
         {
             // Lists every default key and fails if two commands share one.
             std::map<juce::String, juce::StringArray> byKey;
@@ -78,9 +78,12 @@ public:
                     ++clashes;
             }
             std::cout << clashes << " clashes" << std::endl;
-            setApplicationReturnValue (clashes == 0 ? 0 : 1);
-            quit();
-            return;
+            if (clashes > 0 || ! args.contains ("--exercise"))
+            {
+                setApplicationReturnValue (clashes == 0 ? 0 : 1);
+                quit();
+                return;
+            }
         }
 
         const int shotIndex = args.indexOf ("--screenshot");

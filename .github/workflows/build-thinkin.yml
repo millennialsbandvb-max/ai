@@ -44,8 +44,6 @@ jobs:
         run: cmake --build build
       - name: Run tests
         run: build/ThinkinTests_artefacts/Release/ThinkinTests
-      - name: Check that no two key commands share a key
-        run: xvfb-run -a build/ThinkinDAW_artefacts/Release/thinkin --check-keys
       - name: Exercise the UI and take screenshots
         run: |
           for v in arrange mixer pianoroll; do
