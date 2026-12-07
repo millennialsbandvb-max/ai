@@ -165,7 +165,7 @@ int import (Project& project, const juce::File& file, double atBeat, bool applyT
 
 bool write (const Project& project, const juce::File& file, juce::String& error)
 {
-    constexpr int ppq = 960;
+    static constexpr int ppq = 960;
     juce::MidiFile midi;
     midi.setTicksPerQuarterNote (ppq);
 
