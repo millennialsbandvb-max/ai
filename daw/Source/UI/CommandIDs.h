@@ -47,6 +47,11 @@ namespace thinkin::CommandIDs
         zoomToFit, zoomToFitLocators, waveformZoomIn, waveformZoomOut,
         pageLeft, pageRight, pageUp, pageDown, catchPlayhead,
 
-        showToolMenu, openMixer, openPianoRoll, keyCommandsWindow
+        showToolMenu, openMixer, openPianoRoll, keyCommandsWindow,
+
+        // ---- DMX and video tracks
+        newDmxTrack, newVideoTrack, toggleDmxEditor, dmxSettings,
+
+        lastCommand   // keep last
     };
 }

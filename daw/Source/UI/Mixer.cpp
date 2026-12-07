@@ -21,9 +21,13 @@ Mixer::~Mixer()
 
 void Mixer::projectChanged (bool)
 {
-    bool same = channelStrips.size() == (int) ctx.project.tracks.size();
+    std::vector<Track*> withStrips;
+    for (auto& t : ctx.project.tracks)
+        if (t->hasChannelStrip())
+            withStrips.push_back (t.get());
+    bool same = channelStrips.size() == (int) withStrips.size();
     for (int i = 0; same && i < channelStrips.size(); ++i)
-        same = channelStrips[i]->getTrackId() == ctx.project.tracks[(size_t) i]->id;
+        same = channelStrips[i]->getTrackId() == withStrips[(size_t) i]->id;
     same = same && auxStrips.size() == (int) ctx.project.auxes.size();
     for (int i = 0; same && i < auxStrips.size(); ++i)
         same = auxStrips[i]->getTrackId() == ctx.project.auxes[(size_t) i]->id;
@@ -49,7 +53,8 @@ void Mixer::rebuild()
 {
     channelStrips.clear();
     for (auto& t : ctx.project.tracks)
-        strips.addAndMakeVisible (channelStrips.add (new ChannelStrip (ctx, t->id)));
+        if (t->hasChannelStrip())   // DMX and video tracks have no channel strip
+            strips.addAndMakeVisible (channelStrips.add (new ChannelStrip (ctx, t->id)));
     auxStrips.clear();
     for (auto& a : ctx.project.auxes)
         strips.addAndMakeVisible (auxStrips.add (new ChannelStrip (ctx, a->id)));

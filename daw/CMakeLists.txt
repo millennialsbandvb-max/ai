@@ -61,7 +61,9 @@ set(THINKIN_CORE_SOURCES
     Source/IO/AafImport.cpp
     Source/IO/LogicPackageImport.cpp
     Source/IO/Plist.cpp
-    Source/Engine/SecondDevice.cpp)
+    Source/Engine/SecondDevice.cpp
+    Source/Dmx/SerialPort.cpp
+    Source/Dmx/DmxOutput.cpp)
 
 set(THINKIN_JUCE_MODULES
     juce::juce_audio_utils
@@ -118,7 +120,8 @@ target_sources(ThinkinDAW PRIVATE
     Source/UI/ChannelStrip.cpp
     Source/UI/Inspector.cpp
     Source/UI/Mixer.cpp
-    Source/UI/PianoRoll.cpp)
+    Source/UI/PianoRoll.cpp
+    Source/UI/DmxEditor.cpp)
 thinkin_configure(ThinkinDAW)
 target_compile_definitions(ThinkinDAW PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:ThinkinDAW,JUCE_PRODUCT_NAME>"

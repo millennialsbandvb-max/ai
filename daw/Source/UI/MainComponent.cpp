@@ -5,6 +5,7 @@
 #include "../IO/MidiIO.h"
 #include "../IO/ProjectFile.h"
 #include "../IO/StemsIO.h"
+#include "../Dmx/DmxOutput.h"
 
 namespace thinkin
 {
@@ -52,7 +53,11 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& cm) : commands (c
     engine.getSecondDevice().getManager().addChangeListener (this);
     pluginHost.getKnownPlugins().addChangeListener (this);
 
+    dmx = std::make_unique<DmxOutput> (project, engine);
+    ctx.dmx = dmx.get();
     ctx.openPianoRoll = [this] { showBottomPane (BottomPane::pianoRoll); };
+    ctx.openDmxEditor = [this] { showBottomPane (BottomPane::dmxEditor); };
+    ctx.showDmxSettings = [this] { showAudioSettings (2); };
     ctx.showMessage = [this] (const juce::String& m) { showMessage ("thinkin", m); };
     ctx.scanPlugins = [this] { showPluginManager(); };
     ctx.showAudioSettings = [this] { showAudioSettings(); };
@@ -85,6 +90,7 @@ MainComponent::~MainComponent()
     engine.getDeviceManager().removeChangeListener (this);
     engine.getSecondDevice().getManager().removeChangeListener (this);
     engine.saveDeviceSetup();
+    dmxEditor.reset();
     pianoRoll.reset();
     mixer.reset();
     tracksArea.reset();
@@ -107,7 +113,8 @@ void MainComponent::resized()
         inspector->setBounds (r.removeFromLeft (Inspector::preferredWidth));
 
     juce::Component* bottomComp = bottom == BottomPane::mixer ? (juce::Component*) mixer.get()
-                                : bottom == BottomPane::pianoRoll ? (juce::Component*) pianoRoll.get() : nullptr;
+                                : bottom == BottomPane::pianoRoll ? (juce::Component*) pianoRoll.get()
+                                : bottom == BottomPane::dmxEditor ? (juce::Component*) dmxEditor.get() : nullptr;
     divider->setVisible (bottomComp != nullptr);
     if (bottomComp != nullptr)
     {
@@ -131,6 +138,17 @@ void MainComponent::showBottomPane (BottomPane pane)
     {
         pianoRoll = std::make_unique<PianoRoll> (ctx);
         addChildComponent (*pianoRoll);
+    }
+    if (pane == BottomPane::dmxEditor && dmxEditor == nullptr)
+    {
+        dmxEditor = std::make_unique<DmxEditor> (ctx);
+        addChildComponent (*dmxEditor);
+    }
+    if (dmxEditor)
+    {
+        dmxEditor->setVisible (pane == BottomPane::dmxEditor);
+        if (pane == BottomPane::dmxEditor)
+            dmxEditor->showRegion (ctx.dmxRegionId);
     }
     if (mixer) mixer->setVisible (pane == BottomPane::mixer);
     if (pianoRoll)
@@ -187,7 +205,7 @@ void MainComponent::showMessage (const juce::String& title, const juce::String& 
 
 void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
 {
-    for (int id = CommandIDs::newProject; id <= CommandIDs::keyCommandsWindow; ++id)
+    for (int id = CommandIDs::newProject; id < CommandIDs::lastCommand; ++id)
         c.add (id);
 }
 
@@ -275,6 +293,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         // ---- Track
         case newAudioTrack:      set ("New Audio Track", "Track"); key ('a', cmd | alt); break;
         case newInstrumentTrack: set ("New Software Instrument Track", "Track"); key ('s', cmd | alt); break;
+        case newDmxTrack:        set ("New DMX Lighting Track", "Track"); break;
+        case newVideoTrack:      set ("New Video Track", "Track"); break;
+        case toggleDmxEditor:    set ("Show DMX Editor", "View", ticked (bottom == BottomPane::dmxEditor)); break;
+        case dmxSettings:        set ("DMX Output...", "Settings"); break;
         case duplicateTrack:     set ("New Track With Duplicate Settings", "Track", needTrack); key ('d', cmd); break;
         case duplicateTrackWithContent: set ("New Track With Duplicate Settings and Content", "Track", needTrack); key ('d', cmd | alt | shift); break;
         case deleteTrack:        set ("Delete Track", "Track", needTrack); key (KP::backspaceKey, cmd); key (KP::deleteKey, cmd); break;
@@ -468,6 +490,10 @@ bool MainComponent::perform (const InvocationInfo& info)
 
         case newAudioTrack:      addTrack (Track::Type::audio); break;
         case newInstrumentTrack: addTrack (Track::Type::instrument); break;
+        case newDmxTrack:        addTrack (Track::Type::dmx); break;
+        case newVideoTrack:      addTrack (Track::Type::video); break;
+        case toggleDmxEditor:    showBottomPane (bottom == BottomPane::dmxEditor ? BottomPane::none : BottomPane::dmxEditor); break;
+        case dmxSettings:        showAudioSettings (2); break;
         case duplicateTrack:            duplicateSelectedTrack (false); break;
         case duplicateTrackWithContent: duplicateSelectedTrack (true); break;
         case deleteTrack:
@@ -773,7 +799,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSubMenu ("Tools", sub ({ toolPointer, toolPencil, toolScissors, toolEraser }));
             break;
         case 2:
-            add ({ newAudioTrack, newInstrumentTrack, duplicateTrack, duplicateTrackWithContent, deleteTrack, renameTrack });
+            add ({ newAudioTrack, newInstrumentTrack, newDmxTrack, newVideoTrack, duplicateTrack, duplicateTrackWithContent,
+                   deleteTrack, renameTrack });
             m.addSeparator();
             add ({ selectPreviousTrack, selectNextTrack });
             m.addSeparator();
@@ -794,7 +821,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             break;
         case 4: add ({ record, recordToggle, toggleMetronome }); break;
         case 5:
-            add ({ toggleInspector, toggleMixer, togglePianoRoll, openMixer, openPianoRoll });
+            add ({ toggleInspector, toggleMixer, togglePianoRoll, toggleDmxEditor, openMixer, openPianoRoll });
             m.addSeparator();
             add ({ zoomIn, zoomOut, zoomVerticalIn, zoomVerticalOut });
             m.addSubMenu ("Individual Track Zoom", sub ({ trackZoomIn, trackZoomOut, trackZoomReset, trackZoomResetAll }));
@@ -802,7 +829,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             add ({ pageLeft, pageRight, pageUp, pageDown, catchPlayhead });
             break;
-        case 6: add ({ audioSettings, pluginManager, keyCommandsWindow }); break;
+        case 6: add ({ audioSettings, dmxSettings, pluginManager, keyCommandsWindow }); break;
         case 7:
             m.addItem ("Moving Projects Between Logic and thinkin", [this] { showTransferHelp(); });
             m.addItem ("Key Commands (quick list)", [this] { showKeyCommands(); });
@@ -1114,14 +1141,107 @@ namespace
         juce::AudioDeviceSelectorComponent selector;
         juce::TextButton off { "Turn Off Device 2" };
     };
+
+    // Settings > DMX Output: the Enttec DMX USB Pro's COM port.
+    class DmxPage : public juce::Component, private juce::Timer
+    {
+    public:
+        explicit DmxPage (DmxOutput& d) : dmx (d)
+        {
+            info.setText ("thinkin sends DMX tracks to an Enttec DMX USB Pro (or a compatible \"Pro\" interface "
+                          "such as DMXking ultraDMX Pro). Plug it in, then choose its COM port. If it is not in "
+                          "the list, install the FTDI VCP driver from ftdichip.com and click Refresh.",
+                          juce::dontSendNotification);
+            info.setColour (juce::Label::textColourId, theme::textDim);
+            info.setFont (theme::font (12.0f));
+            info.setJustificationType (juce::Justification::topLeft);
+            addAndMakeVisible (info);
+            addAndMakeVisible (ports);
+            for (auto* b : { &refresh, &connect, &off, &test })
+                addAndMakeVisible (*b);
+            refresh.onClick = [this] { fillPorts(); };
+            connect.onClick = [this]
+            {
+                const int i = ports.getSelectedItemIndex();
+                if (i < 0 || i >= (int) found.size())
+                    return;
+                juce::String error;
+                dmx.openPort (found[(size_t) i].name, error);
+            };
+            off.onClick = [this] { dmx.closePort(); };
+            test.setClickingTogglesState (true);
+            test.onClick = [this]
+            {
+                for (int ch = 1; ch <= DmxOutput::numChannels; ++ch)
+                    dmx.setLive (ch, test.getToggleState() ? 255 : -1);
+            };
+            status.setFont (theme::font (13.0f, true));
+            addAndMakeVisible (status);
+            fillPorts();
+            startTimerHz (4);
+            timerCallback();
+        }
+
+        ~DmxPage() override
+        {
+            if (test.getToggleState())
+                dmx.releaseAll();
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (12);
+            info.setBounds (r.removeFromTop (64));
+            auto row = r.removeFromTop (28);
+            refresh.setBounds (row.removeFromRight (90));
+            row.removeFromRight (6);
+            ports.setBounds (row);
+            r.removeFromTop (8);
+            auto buttons = r.removeFromTop (28);
+            connect.setBounds (buttons.removeFromLeft (120));
+            buttons.removeFromLeft (6);
+            off.setBounds (buttons.removeFromLeft (120));
+            buttons.removeFromLeft (6);
+            test.setBounds (buttons.removeFromLeft (190));
+            r.removeFromTop (12);
+            status.setBounds (r.removeFromTop (24));
+        }
+
+    private:
+        void fillPorts()
+        {
+            found = SerialPort::list();
+            ports.clear (juce::dontSendNotification);
+            int id = 1, selected = 0;
+            for (auto& p : found)
+            {
+                ports.addItem (p.description, id);
+                if (p.name == dmx.getPortName() || (selected == 0 && p.description.containsIgnoreCase ("FTDI")))
+                    selected = id;
+                ++id;
+            }
+            ports.setTextWhenNoChoicesAvailable ("No COM ports found: is the interface plugged in?");
+            ports.setSelectedId (selected != 0 ? selected : 1, juce::dontSendNotification);
+        }
+
+        void timerCallback() override { status.setText ("Status: " + dmx.getStatus(), juce::dontSendNotification); }
+
+        DmxOutput& dmx;
+        std::vector<SerialPort::Info> found;
+        juce::Label info, status;
+        juce::ComboBox ports;
+        juce::TextButton refresh { "Refresh" }, connect { "Connect" }, off { "Turn Off" }, test { "Test: All Channels Full" };
+    };
 }
 
-void MainComponent::showAudioSettings()
+void MainComponent::showAudioSettings (int tab)
 {
     auto* tabs = new juce::TabbedComponent (juce::TabbedButtonBar::TabsAtTop);
     tabs->addTab ("Audio Interface", theme::panel,
                   new juce::AudioDeviceSelectorComponent (engine.getDeviceManager(), 0, 64, 1, 64, true, false, true, false), true);
     tabs->addTab ("Device 2 (Headphones)", theme::panel, new SecondDevicePage (engine.getSecondDevice()), true);
+    tabs->addTab ("DMX Output", theme::panel, new DmxPage (*dmx), true);
+    tabs->setCurrentTabIndex (tab);
     tabs->setSize (600, 560);
     juce::DialogWindow::LaunchOptions o;
     o.content.setOwned (tabs);
@@ -1403,29 +1523,7 @@ void MainComponent::splitRegionsAt (std::vector<double> beats)
                 project.beginEdit ("Split Regions");
                 started = true;
             }
-            Region right = *r;
-            right.id = Project::newId();
-            const double cut = beat - r->startBeat;
-            right.startBeat = beat;
-            right.lengthBeats = r->lengthBeats - cut;
-            if (r->kind == Region::Kind::audio)
-            {
-                right.sourceOffsetSeconds += project.beatsToSeconds (cut);
-                right.fadeInSeconds = 0;
-                r->fadeOutSeconds = 0;
-            }
-            else
-            {
-                std::vector<MidiNote> left, rightNotes;
-                for (auto& n : r->notes)
-                {
-                    if (n.startBeat < cut) left.push_back (n);
-                    else { auto m = n; m.startBeat -= cut; rightNotes.push_back (m); }
-                }
-                r->notes = left;
-                right.notes = rightNotes;
-            }
-            r->lengthBeats = cut;
+            Region right = project.splitRegion (*r, beat - r->startBeat);
             ids.push_back (right.id);
             if (ctx.selectedRegions.count (id) > 0)
                 ctx.selectedRegions.insert (right.id);
@@ -1586,8 +1684,8 @@ void MainComponent::pasteRegionsAtPlayhead()
             t = project.findTrack (c.trackId);
         if (t == nullptr || t->type == Track::Type::aux)
             continue;
-        if ((c.region.kind == Region::Kind::midi) != (t->type == Track::Type::instrument))
-            continue;   // audio only on audio tracks, MIDI only on instrument tracks
+        if (! Track::regionFits (t->type, c.region.kind))
+            continue;   // audio only on audio tracks, MIDI only on instrument tracks, and so on
         Region r = c.region;
         r.id = Project::newId();
         r.startBeat += at;
@@ -1667,6 +1765,9 @@ void MainComponent::duplicateSelectedTrack (bool withContent)
     t.stereoInput = src->stereoInput;
     t.output = src->output;
     t.inputBus = src->inputBus;
+    t.dmxUniverse = src->dmxUniverse;
+    t.videoDisplay = src->videoDisplay;
+    t.videoOpacity = src->videoOpacity;
     for (int i = 0; i < Track::numSends; ++i)
         t.sends[i] = src->sends[i];
     if (withContent)
@@ -1734,7 +1835,8 @@ void MainComponent::repeatSelection()
 
 void MainComponent::addTrack (Track::Type type)
 {
-    project.beginEdit (type == Track::Type::audio ? "New Audio Track" : "New Instrument Track");
+    project.beginEdit (type == Track::Type::audio ? "New Audio Track" : type == Track::Type::dmx ? "New DMX Track"
+                       : type == Track::Type::video ? "New Video Track" : "New Instrument Track");
     auto& t = project.addTrack (type);
     if (type == Track::Type::audio)
         t.stereoInput = false;
@@ -1854,6 +1956,39 @@ void MainComponent::buildDemoProject()
         for (int i = 0; i < 64; ++i)
             arp.notes.push_back ({ i * 0.25, 0.2, pattern[i % 6] - (i / 16 == 1 ? 4 : 0), 0.4f + 0.5f * (float) ((i % 4) == 0), 1 });
         synth.regions.push_back (arp);
+    }
+    {
+        // Lights: a wash that fades up over the intro, then a strobe-like chase in the verse.
+        auto& lights = project.addTrack (Track::Type::dmx, "Stage Lights");
+        Region wash;
+        wash.id = Project::newId();
+        wash.kind = Region::Kind::dmx;
+        wash.name = "Intro Wash";
+        wash.startBeat = 0;
+        wash.lengthBeats = 16;
+        wash.dmxLanes = { { 1, { { 0, 0 }, { 12, 255 }, { 16, 255 } } },
+                          { 2, { { 0, 180 } } },
+                          { 3, { { 0, 0 }, { 8, 0 }, { 16, 120 } } } };
+        lights.regions.push_back (wash);
+        Region chase;
+        chase.id = Project::newId();
+        chase.kind = Region::Kind::dmx;
+        chase.name = "Verse Chase";
+        chase.startBeat = 16;
+        chase.lengthBeats = 16;
+        for (int ch = 1; ch <= 4; ++ch)
+        {
+            DmxLane lane { ch, {} };
+            for (int beat = 0; beat < 16; ++beat)
+            {
+                const bool on = beat % 4 == ch - 1;
+                lane.points.push_back ({ (double) beat, on ? 255 : 0 });
+                lane.points.push_back ({ beat + 0.9, on ? 255 : 0 });
+            }
+            chase.dmxLanes.push_back (lane);
+        }
+        lights.regions.push_back (chase);
+        ctx.dmxRegionId = chase.id;
     }
     project.tracks[1]->volumeDb = -3.5f;
     project.tracks[1]->pan = -0.2f;

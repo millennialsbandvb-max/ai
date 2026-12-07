@@ -36,6 +36,12 @@ private:
     juce::Slider gain, fadeIn, fadeOut;
     juce::ComboBox quantize;
     juce::Label quantizeLabel { {}, "Quantize" };
+
+    // DMX and video tracks have no channel strip; these take its place.
+    juce::Label outLabel { {}, "Output" }, opacityLabel { {}, "Opacity" }, outInfo;
+    juce::ComboBox videoOutput;
+    juce::Slider opacity;
+    juce::TextButton dmxButton { "DMX Output..." }, editorButton { "Open DMX Editor" };
     bool updating = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Inspector)

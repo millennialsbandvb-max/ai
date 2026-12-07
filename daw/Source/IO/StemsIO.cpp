@@ -132,7 +132,7 @@ bool exportStems (Project& project, AudioEngine& engine, const juce::File& folde
 
     std::vector<Track*> toExport;
     for (auto& t : project.tracks)
-        if ((! options.skipEmptyTracks || ! t->regions.empty())
+        if (t->hasChannelStrip() && (! options.skipEmptyTracks || ! t->regions.empty())
             && (options.onlyTrackId.isEmpty() || t->id == options.onlyTrackId))
             toExport.push_back (t.get());
 

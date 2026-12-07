@@ -10,6 +10,7 @@
 #include "IO/Plist.h"
 #include "IO/ProjectFile.h"
 #include "IO/StemsIO.h"
+#include "Dmx/DmxOutput.h"
 #include <iostream>
 
 using namespace thinkin;
@@ -624,6 +625,90 @@ static void testSendsAndBuses (const juce::File& temp)
     CHECK (p.auxes.size() == 2 && p.tracks[0]->sends[0].bus == 0);
 }
 
+static void testDmx (const juce::File& temp)
+{
+    std::cout << "DMX tracks\n";
+    Project p;
+    p.bpm = 120.0;
+    auto& lights = p.addTrack (Track::Type::dmx);
+    CHECK (! lights.hasChannelStrip());
+    Region r;
+    r.id = Project::newId();
+    r.kind = Region::Kind::dmx;
+    r.startBeat = 4.0;
+    r.lengthBeats = 8.0;
+    DmxLane dimmer;
+    dimmer.channel = 1;
+    dimmer.points = { { 0.0, 0 }, { 4.0, 200 } };   // fade up over a bar
+    DmxLane red;
+    red.channel = 2;
+    red.points = { { 0.0, 255 } };
+    r.dmxLanes = { dimmer, red };
+    lights.regions.push_back (r);
+
+    CHECK (dimmer.valueAt (-1.0) == 0 && dimmer.valueAt (2.0) == 100 && dimmer.valueAt (9.0) == 200);
+
+    DmxOutput::Frame f;
+    auto show = DmxOutput::makeShow (p);
+    DmxOutput::render (show, 2.0, f);                 // before the region: dark
+    CHECK (f[0] == 0 && f[1] == 0);
+    DmxOutput::render (show, 6.0, f);                 // halfway through the fade
+    CHECK (f[0] == 100 && f[1] == 255);
+    DmxOutput::render (show, 12.0, f);                // region over
+    CHECK (f[0] == 0);
+
+    // A second track on the same channel: the higher value wins (HTP).
+    auto& more = p.addTrack (Track::Type::dmx);
+    Region r2 = r;
+    r2.id = Project::newId();
+    r2.dmxLanes = { DmxLane { 1, { { 0.0, 150 } } } };
+    more.regions.push_back (r2);
+    DmxOutput::render (DmxOutput::makeShow (p), 6.0, f);
+    CHECK (f[0] == 150);
+    more.mute = true;
+    DmxOutput::render (DmxOutput::makeShow (p), 6.0, f);
+    CHECK (f[0] == 100);
+    more.mute = false;
+    more.solo = true;                                 // solo: only that track
+    DmxOutput::render (DmxOutput::makeShow (p), 6.0, f);
+    CHECK (f[0] == 150 && f[1] == 0);
+    more.solo = false;
+
+    // The Enttec Pro packet: 0x7E, label 6, length 513, start code 0, channels, 0xE7.
+    f.fill (0);
+    f[0] = 10;
+    f[511] = 99;
+    auto packet = DmxOutput::enttecPacket (f);
+    CHECK (packet.size() == 518);
+    CHECK (packet[0] == 0x7E && packet[1] == 6 && packet[2] == 0x01 && packet[3] == 0x02 && packet[4] == 0);
+    CHECK (packet[5] == 10 && packet[516] == 99 && packet[517] == 0xE7);
+
+    // Splitting keeps the light the same on both sides of the cut.
+    Region& orig = lights.regions[0];
+    Region right = p.splitRegion (orig, 2.0);
+    CHECK_NEAR (orig.lengthBeats, 2.0, 1e-9);
+    CHECK_NEAR (right.startBeat, 6.0, 1e-9);
+    CHECK (orig.dmxLanes[0].valueAt (2.0) == 100 && right.dmxLanes[0].valueAt (0.0) == 100);
+    CHECK (right.dmxLanes[0].valueAt (2.0) == 200);
+    lights.regions.push_back (right);
+
+    // Saved and loaded.
+    auto file = temp.getChildFile ("Lights").getChildFile ("Lights.thinkin");
+    juce::String error;
+    CHECK (ProjectFile::save (p, file, false, error));
+    Project q;
+    CHECK (ProjectFile::load (q, file, error));
+    CHECK (q.tracks.size() == 2 && q.tracks[0]->type == Track::Type::dmx);
+    if (q.tracks.size() == 2 && q.tracks[0]->regions.size() == 2)
+    {
+        auto& lr = q.tracks[0]->regions[1];
+        CHECK (lr.kind == Region::Kind::dmx && lr.dmxLanes.size() == 2);
+        CHECK (lr.dmxLanes[0].channel == 1 && lr.dmxLanes[0].valueAt (2.0) == 200);
+    }
+    DmxOutput::render (DmxOutput::makeShow (q), 6.5, f);
+    CHECK (f[0] == 150 && f[1] == 255);
+}
+
 static void testDriftFifo()
 {
     std::cout << "Second device clock drift\n";
@@ -703,6 +788,7 @@ int main (int argc, char** argv)
     testOutputRouting (temp);
     testSendsAndBuses (temp);
     testDriftFifo();
+    testDmx (temp);
     testLogicPackage();
     testAaf (temp);
 

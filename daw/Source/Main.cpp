@@ -96,6 +96,7 @@ public:
             const auto view = args.indexOf ("--view") >= 0 ? args[args.indexOf ("--view") + 1] : juce::String ("arrange");
             if (view == "mixer")      window->main->showBottomPane (MainComponent::BottomPane::mixer);
             if (view == "pianoroll")  window->main->showBottomPane (MainComponent::BottomPane::pianoRoll);
+            if (view == "dmx")        window->main->showBottomPane (MainComponent::BottomPane::dmxEditor);
             window->setSize (1600, 1000);
             if (args.contains ("--exercise"))
                 exerciseCommands();

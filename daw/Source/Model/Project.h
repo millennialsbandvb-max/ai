@@ -22,9 +22,25 @@ struct MidiNote
     int channel = 1;             // 1..16
 };
 
+// DMX lighting: one lane per DMX channel, with breakpoints in beats from the
+// region start. Values glide in a straight line between points and hold
+// before the first and after the last, like Logic's automation.
+struct DmxPoint
+{
+    double beat = 0.0;
+    int value = 0;               // 0..255
+};
+
+struct DmxLane
+{
+    int channel = 1;             // 1..512
+    std::vector<DmxPoint> points;   // kept in time order
+    int valueAt (double beat) const;
+};
+
 struct Region
 {
-    enum class Kind { audio, midi };
+    enum class Kind { audio, midi, dmx, video };
 
     juce::String id;
     Kind kind = Kind::audio;
@@ -42,6 +58,13 @@ struct Region
 
     // MIDI regions
     std::vector<MidiNote> notes;
+
+    // DMX regions
+    std::vector<DmxLane> dmxLanes;
+    DmxLane* findLane (int channel);
+
+    // video regions (sourceOffsetSeconds is the time in the movie the region starts at)
+    juce::File videoFile;
 
     double endBeat() const { return startBeat + lengthBeats; }
 };
@@ -142,7 +165,7 @@ struct Send
 // and take their input from a bus).
 struct Track
 {
-    enum class Type { audio, instrument, aux };
+    enum class Type { audio, instrument, aux, dmx, video };
     static constexpr int numSends = 8;
 
     juce::String id;
@@ -158,6 +181,20 @@ struct Track
     int inputBus = 0;            // aux: 0-based bus it takes its input from
     Send sends[numSends];
     std::vector<Region> regions;
+
+    // dmx: universe (1 = the Enttec's output). video: where the picture goes,
+    // 0 = the Movie window only, n = full screen on display n.
+    int dmxUniverse = 1;
+    int videoDisplay = 0;
+    float videoOpacity = 1.0f;
+
+    // Audio, instrument and aux tracks have a channel strip; DMX and video tracks do not.
+    bool hasChannelStrip() const { return type == Type::audio || type == Type::instrument || type == Type::aux; }
+    static bool regionFits (Type t, Region::Kind k)
+    {
+        return (t == Type::audio && k == Region::Kind::audio) || (t == Type::instrument && k == Region::Kind::midi)
+            || (t == Type::dmx && k == Region::Kind::dmx) || (t == Type::video && k == Region::Kind::video);
+    }
 
     std::shared_ptr<TrackLive> live = std::make_shared<TrackLive>();
     std::shared_ptr<TrackProcessors> processors = std::make_shared<TrackProcessors>();
@@ -240,6 +277,8 @@ public:
     static constexpr int numBuses = 64;
     int indexOf (const Track* t) const;
     Region* findRegion (const juce::String& regionId, Track** owner = nullptr);
+    // Cuts `left` at `cut` beats from its start and returns the right-hand part (with a new id).
+    Region splitRegion (Region& left, double cut) const;
     void clear();
 
     static juce::String newId();

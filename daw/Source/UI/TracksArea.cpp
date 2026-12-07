@@ -31,6 +31,7 @@ public:
         setupButton (recB, "R", theme::record, "Record Enable");
         setupButton (inB, "I", theme::monitor, "Input Monitoring");
         inB.setVisible (t.type == Track::Type::audio);
+        recB.setVisible (t.type == Track::Type::audio || t.type == Track::Type::instrument);
 
         muteB.onClick = [this] { toggle ([] (Track& tr) -> bool& { return tr.mute; }); };
         soloB.onClick = [this] { toggle ([] (Track& tr) -> bool& { return tr.solo; }); };
@@ -87,6 +88,37 @@ public:
                 wave.lineTo (icon.getX() + 4 + i * (icon.getWidth() - 8) / 20.0f,
                              icon.getCentreY() + std::sin (i * 1.3f) * (i % 3 + 2) * 2.0f);
             g.strokePath (wave, juce::PathStrokeType (1.4f));
+        }
+        else if (t->type == Track::Type::dmx)
+        {
+            // A spotlight with its beam.
+            auto c = icon.reduced (5);
+            juce::Path beam;
+            beam.addTriangle (c.getX() + c.getWidth() * 0.3f, c.getY() + 6, c.getX() + c.getWidth() * 0.7f, c.getY() + 6,
+                              c.getCentreX(), c.getY() - 2);
+            g.fillRoundedRectangle (c.getX() + c.getWidth() * 0.3f, c.getY() + 2, c.getWidth() * 0.4f, 7.0f, 2.0f);
+            juce::Path cone;
+            cone.addTriangle (c.getCentreX() - 2, c.getY() + 9, c.getCentreX() + 2, c.getY() + 9, c.getCentreX(), c.getY() + 9);
+            cone.startNewSubPath (c.getX() + c.getWidth() * 0.35f, c.getY() + 9);
+            cone.lineTo (c.getX(), c.getBottom());
+            cone.lineTo (c.getRight(), c.getBottom());
+            cone.lineTo (c.getX() + c.getWidth() * 0.65f, c.getY() + 9);
+            cone.closeSubPath();
+            g.setColour (t->colour.brighter (0.4f).withAlpha (0.45f));
+            g.fillPath (cone);
+        }
+        else if (t->type == Track::Type::video)
+        {
+            // A film strip.
+            auto c = icon.reduced (4, 6);
+            g.drawRect (c, 1.2f);
+            for (int i = 0; i < 4; ++i)
+            {
+                const float x = c.getX() + 2 + i * (c.getWidth() - 4) / 4.0f;
+                g.fillRect (x, c.getY() + 1.5f, 2.5f, 2.0f);
+                g.fillRect (x, c.getBottom() - 3.5f, 2.5f, 2.0f);
+            }
+            g.drawRect (c.reduced (1.0f, 4.0f), 1.0f);
         }
         else
         {
@@ -521,7 +553,7 @@ public:
         switch (ctx.tool)
         {
             case EditorContext::Tool::pencil:
-                if (region == nullptr && track != nullptr && track->type == Track::Type::instrument)
+                if (region == nullptr && track != nullptr && (track->type == Track::Type::instrument || track->type == Track::Type::dmx))
                     createMidiRegion (*track, beat);
                 else if (region != nullptr)
                     ctx.selectRegion (region->id, false);
@@ -618,7 +650,7 @@ public:
                 r->startBeat = juce::jmax (0.0, o.start + applied);
                 const int target = juce::jlimit (0, (int) p.tracks.size() - 1, o.trackIndex + deltaTracks);
                 auto* targetTrack = p.tracks[(size_t) target].get();
-                if (targetTrack != current && (targetTrack->type == Track::Type::instrument) == (r->kind == Region::Kind::midi))
+                if (targetTrack != current && Track::regionFits (targetTrack->type, r->kind))
                 {
                     Region moved = *r;
                     removeRegion (id);
@@ -679,8 +711,15 @@ public:
                 if (ctx.openPianoRoll)
                     ctx.openPianoRoll();
             }
+            else if (region->kind == Region::Kind::dmx)
+            {
+                ctx.selectRegion (region->id, false);
+                ctx.dmxRegionId = region->id;
+                if (ctx.openDmxEditor)
+                    ctx.openDmxEditor();
+            }
         }
-        else if (track->type == Track::Type::instrument)
+        else if (track->type == Track::Type::instrument || track->type == Track::Type::dmx)
             createMidiRegion (*track, owner.xToBeat (e.x));
     }
 
@@ -867,6 +906,34 @@ private:
                 g.drawLine (content.getRight() - fx, content.getY(), content.getRight(), content.getBottom(), 1.2f);
             }
         }
+        else if (r.kind == Region::Kind::dmx)
+        {
+            // Each channel's curve, stacked on top of each other like a mini lighting desk.
+            juce::Graphics::ScopedSaveState s (g);
+            g.reduceClipRegion (content.toNearestInt());
+            g.setColour (colour.brighter (0.8f).withAlpha (0.85f));
+            const float pxPerBeat = (float) ctx.pixelsPerBeat;
+            for (auto& lane : r.dmxLanes)
+            {
+                if (lane.points.empty())
+                    continue;
+                juce::Path path;
+                auto yOf = [&content] (int v) { return content.getBottom() - 2.0f - v / 255.0f * (content.getHeight() - 4.0f); };
+                path.startNewSubPath (content.getX(), yOf (lane.points.front().value));
+                for (auto& pt : lane.points)
+                    path.lineTo (content.getX() + (float) pt.beat * pxPerBeat, yOf (pt.value));
+                path.lineTo (content.getRight(), yOf (lane.points.back().value));
+                g.strokePath (path, juce::PathStrokeType (1.1f));
+            }
+            if (r.dmxLanes.empty())
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.5f));
+                g.setFont (theme::font (10.5f));
+                g.drawText ("double-click to edit", content.toNearestInt(), juce::Justification::centred);
+            }
+        }
+        else if (r.kind == Region::Kind::video)
+            paintVideoRegion (g, content, r, colour);
         else if (! r.notes.empty())
         {
             int lo = 127, hi = 0;
@@ -891,17 +958,25 @@ private:
         g.drawRoundedRectangle (rect.toFloat().reduced (0.5f), 3.0f, selected ? 1.5f : 1.0f);
     }
 
+    // An empty one-bar region: MIDI on instrument tracks, DMX on DMX tracks.
+    void paintVideoRegion (juce::Graphics& g, juce::Rectangle<float> content, const Region& r, juce::Colour colour)
+    {
+        g.setColour (colour.brighter (0.8f));
+        g.setFont (theme::font (10.5f));
+        g.drawText (r.videoFile.getFileName(), content.toNearestInt().reduced (4, 0), juce::Justification::centredLeft);
+    }
+
     void createMidiRegion (Track& t, double beat)
     {
         auto& p = ctx.project;
         const double bar = p.beatsPerBar();
         Region r;
         r.id = Project::newId();
-        r.kind = Region::Kind::midi;
+        r.kind = t.type == Track::Type::dmx ? Region::Kind::dmx : Region::Kind::midi;
         r.name = t.name;
         r.startBeat = juce::jmax (0.0, std::floor (beat / bar) * bar);
-        r.lengthBeats = bar;
-        p.beginEdit ("Create MIDI Region");
+        r.lengthBeats = t.type == Track::Type::dmx ? bar * 4 : bar;
+        p.beginEdit (t.type == Track::Type::dmx ? "Create DMX Region" : "Create MIDI Region");
         t.regions.push_back (r);
         p.changed (true);
         ctx.selectRegion (r.id, false);
@@ -937,35 +1012,7 @@ private:
         if (r == nullptr || beat <= r->startBeat || beat >= r->endBeat())
             return;
         ctx.project.beginEdit ("Split Region");
-        Region right = *r;
-        right.id = Project::newId();
-        const double cut = beat - r->startBeat;
-        right.startBeat = beat;
-        right.lengthBeats = r->lengthBeats - cut;
-        if (r->kind == Region::Kind::audio)
-        {
-            right.sourceOffsetSeconds += ctx.project.beatsToSeconds (cut);
-            right.fadeInSeconds = 0.0;
-            r->fadeOutSeconds = 0.0;
-        }
-        else
-        {
-            right.notes.clear();
-            std::vector<MidiNote> left;
-            for (auto& n : r->notes)
-            {
-                if (n.startBeat < cut)
-                    left.push_back (n);
-                else
-                {
-                    auto m = n;
-                    m.startBeat -= cut;
-                    right.notes.push_back (m);
-                }
-            }
-            r->notes = left;
-        }
-        r->lengthBeats = cut;
+        Region right = ctx.project.splitRegion (*r, beat - r->startBeat);
         t->regions.push_back (right);
         ctx.project.changed (true);
     }
@@ -982,14 +1029,20 @@ private:
             m.addCommandItem (&cm, CommandIDs::muteRegion);
             if (region->kind == Region::Kind::midi)
                 m.addItem (11, "Open in Piano Roll");
+            if (region->kind == Region::Kind::dmx)
+                m.addItem (13, "Open in DMX Editor");
             m.addSeparator();
             m.addCommandItem (&cm, CommandIDs::deleteSelection);
         }
         else if (track != nullptr && track->type == Track::Type::instrument)
             m.addItem (12, "Create Empty MIDI Region");
+        else if (track != nullptr && track->type == Track::Type::dmx)
+            m.addItem (12, "Create Empty DMX Region");
         m.addSeparator();
         m.addCommandItem (&cm, CommandIDs::newAudioTrack);
         m.addCommandItem (&cm, CommandIDs::newInstrumentTrack);
+        m.addCommandItem (&cm, CommandIDs::newDmxTrack);
+        m.addCommandItem (&cm, CommandIDs::newVideoTrack);
         const auto regionId = region != nullptr ? region->id : juce::String();
         const auto trackId = track != nullptr ? track->id : juce::String();
         m.showMenuAsync (juce::PopupMenu::Options(), [this, regionId, trackId, beat] (int result)
@@ -999,6 +1052,11 @@ private:
             {
                 ctx.pianoRollRegionId = regionId;
                 if (ctx.openPianoRoll) ctx.openPianoRoll();
+            }
+            if (result == 13)
+            {
+                ctx.dmxRegionId = regionId;
+                if (ctx.openDmxEditor) ctx.openDmxEditor();
             }
             if (result == 12)
                 if (auto* t = ctx.project.findTrack (trackId))

@@ -7,6 +7,8 @@
 namespace thinkin
 {
 
+class DmxOutput;
+
 // Waveform overviews for audio regions, one per file.
 class WaveformCache : private juce::ChangeListener
 {
@@ -96,6 +98,8 @@ public:
     juce::String selectedTrackId;
     std::set<juce::String> selectedRegions;
     juce::String pianoRollRegionId;
+    juce::String dmxRegionId;          // region shown in the DMX editor
+    DmxOutput* dmx = nullptr;    // set by the main component
 
     Track* selectedTrack() { return project.findTrack (selectedTrackId); }
 
@@ -173,6 +177,8 @@ public:
 
     // Set by the main component.
     std::function<void()> openPianoRoll;
+    std::function<void()> openDmxEditor;
+    std::function<void()> showDmxSettings;
     std::function<void (const juce::String&)> showMessage;
     std::function<void()> scanPlugins;
     std::function<void()> showAudioSettings;

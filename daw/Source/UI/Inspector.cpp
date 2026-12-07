@@ -74,6 +74,43 @@ Inspector::Inspector (EditorContext& c) : ctx (c)
     };
     addAndMakeVisible (quantize);
 
+    for (auto* l : { &outLabel, &opacityLabel })
+    {
+        l->setFont (theme::font (11.5f));
+        l->setColour (juce::Label::textColourId, theme::textDim);
+        addChildComponent (*l);
+    }
+    outInfo.setFont (theme::font (11.5f));
+    outInfo.setJustificationType (juce::Justification::topLeft);
+    addChildComponent (outInfo);
+    videoOutput.onChange = [this]
+    {
+        if (updating) return;
+        if (auto* t = ctx.selectedTrack(); t != nullptr && t->type == Track::Type::video)
+        {
+            t->videoDisplay = juce::jmax (0, videoOutput.getSelectedId() - 1);
+            ctx.project.changed (false);
+        }
+    };
+    addChildComponent (videoOutput);
+    opacity.setSliderStyle (juce::Slider::LinearBar);
+    opacity.setRange (0.0, 100.0, 1.0);
+    opacity.setTextValueSuffix (" %");
+    opacity.onValueChange = [this]
+    {
+        if (updating) return;
+        if (auto* t = ctx.selectedTrack(); t != nullptr && t->type == Track::Type::video)
+        {
+            t->videoOpacity = (float) opacity.getValue() / 100.0f;
+            ctx.project.changed (false);
+        }
+    };
+    addChildComponent (opacity);
+    dmxButton.onClick = [this] { if (ctx.showDmxSettings) ctx.showDmxSettings(); };
+    editorButton.onClick = [this] { if (ctx.openDmxEditor) ctx.openDmxEditor(); };
+    addChildComponent (dmxButton);
+    addChildComponent (editorButton);
+
     masterStrip = std::make_unique<ChannelStrip> (ctx, juce::String());
     addAndMakeVisible (*masterStrip);
 
@@ -131,7 +168,7 @@ void Inspector::refresh()
     {
         shownTrackId = id;
         trackStrip.reset();
-        if (t != nullptr)
+        if (t != nullptr && t->hasChannelStrip())
         {
             trackStrip = std::make_unique<ChannelStrip> (ctx, id);
             addAndMakeVisible (*trackStrip);
@@ -139,6 +176,35 @@ void Inspector::refresh()
         resized();
     }
     if (trackStrip) trackStrip->refresh();
+
+    const bool isDmx = t != nullptr && t->type == Track::Type::dmx;
+    const bool isVideo = t != nullptr && t->type == Track::Type::video;
+    outLabel.setVisible (isDmx || isVideo);
+    outInfo.setVisible (isDmx || isVideo);
+    dmxButton.setVisible (isDmx);
+    editorButton.setVisible (isDmx);
+    videoOutput.setVisible (isVideo);
+    opacity.setVisible (isVideo);
+    opacityLabel.setVisible (isVideo);
+    masterStrip->setVisible (t == nullptr || t->hasChannelStrip());
+    if (isDmx)
+        outInfo.setText ("Universe " + juce::String (t->dmxUniverse) + "\nEnttec DMX USB Pro\n\nTracks share the lights: "
+                         "where two set the same channel, the higher value wins.", juce::dontSendNotification);
+    if (isVideo)
+    {
+        videoOutput.clear (juce::dontSendNotification);
+        videoOutput.addItem ("Movie Window", 1);
+        const auto& displays = juce::Desktop::getInstance().getDisplays().displays;
+        const int count = juce::jmax ((int) displays.size(), t->videoDisplay);
+        for (int i = 1; i <= count; ++i)
+            videoOutput.addItem ("Display " + juce::String (i) + " (full screen)"
+                                 + (i <= (int) displays.size() && displays[(size_t) i - 1].isMain ? ", main" : "")
+                                 + (i > (int) displays.size() ? ", not connected" : ""), i + 1);
+        videoOutput.setSelectedId (t->videoDisplay + 1, juce::dontSendNotification);
+        opacity.setValue (t->videoOpacity * 100.0, juce::dontSendNotification);
+        outInfo.setText ("Tracks higher in the list play on top of the ones below on the same screen.",
+                         juce::dontSendNotification);
+    }
 
     // Logic's inspector shows where the track goes: an output strip, the Aux
     // on its bus, or the Stereo Out.
@@ -189,6 +255,24 @@ void Inspector::resized()
     r.removeFromTop (4);
     auto strips = r.reduced (4, 0);
     const int w = ChannelStrip::preferredWidth;
+    {
+        auto panel = r.reduced (8, 4);
+        auto row = [&panel] (int h) { auto x = panel.removeFromTop (h); panel.removeFromTop (4); return x; };
+        auto outRow = row (24);
+        outLabel.setBounds (outRow.removeFromLeft (60));
+        videoOutput.setBounds (outRow);
+        auto opRow = row (22);
+        opacityLabel.setBounds (opRow.removeFromLeft (60));
+        opacity.setBounds (opRow);
+        if (dmxButton.isVisible())
+        {
+            panel = r.reduced (8, 4);
+            row (24);
+        }
+        dmxButton.setBounds (row (26));
+        editorButton.setBounds (row (26));
+        outInfo.setBounds (row (90));
+    }
     if (trackStrip) trackStrip->setBounds (strips.removeFromLeft (w));
     else strips.removeFromLeft (w);
     strips.removeFromLeft (4);

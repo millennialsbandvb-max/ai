@@ -280,7 +280,8 @@ std::unique_ptr<AudioEngine::Snapshot> AudioEngine::buildSnapshot()
     s->capacity = blockSize;
     std::vector<Track*> all;
     for (auto& t : project.tracks)
-        all.push_back (t.get());
+        if (t->hasChannelStrip())   // DMX and video tracks make no sound
+            all.push_back (t.get());
     for (auto& a : project.auxes)
         all.push_back (a.get());
     for (auto* t : all)
@@ -920,7 +921,7 @@ void AudioEngine::startRecording()
                 midiTrack = t->id;
             continue;
         }
-        if (! t->armed)
+        if (! t->armed || t->type != Track::Type::audio)
             continue;
 
         auto take = std::make_unique<RecordTake>();

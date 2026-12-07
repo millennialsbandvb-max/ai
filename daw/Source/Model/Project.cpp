@@ -137,6 +137,83 @@ double Project::endBeat() const
     return e;
 }
 
+int DmxLane::valueAt (double beat) const
+{
+    if (points.empty())
+        return 0;
+    if (beat <= points.front().beat)
+        return points.front().value;
+    if (beat >= points.back().beat)
+        return points.back().value;
+    auto it = std::upper_bound (points.begin(), points.end(), beat, [] (double b, const DmxPoint& p) { return b < p.beat; });
+    const auto& b = *it;
+    const auto& a = *(it - 1);
+    if (b.beat - a.beat <= 1e-9)
+        return b.value;
+    const double t = (beat - a.beat) / (b.beat - a.beat);
+    return juce::jlimit (0, 255, (int) std::lround (a.value + (b.value - a.value) * t));
+}
+
+DmxLane* Region::findLane (int channel)
+{
+    for (auto& l : dmxLanes)
+        if (l.channel == channel)
+            return &l;
+    return nullptr;
+}
+
+Region Project::splitRegion (Region& r, double cut) const
+{
+    Region right = r;
+    right.id = newId();
+    right.startBeat = r.startBeat + cut;
+    right.lengthBeats = r.lengthBeats - cut;
+    switch (r.kind)
+    {
+        case Region::Kind::audio:
+            right.sourceOffsetSeconds += beatsToSeconds (cut);
+            right.fadeInSeconds = 0;
+            r.fadeOutSeconds = 0;
+            break;
+        case Region::Kind::video:
+            right.sourceOffsetSeconds += beatsToSeconds (cut);
+            break;
+        case Region::Kind::midi:
+        {
+            std::vector<MidiNote> left, rightNotes;
+            for (auto& n : r.notes)
+            {
+                if (n.startBeat < cut) left.push_back (n);
+                else { auto m = n; m.startBeat -= cut; rightNotes.push_back (m); }
+            }
+            r.notes = left;
+            right.notes = rightNotes;
+            break;
+        }
+        case Region::Kind::dmx:
+            // Keep the light exactly as it was: both halves get a point at the cut.
+            for (size_t i = 0; i < r.dmxLanes.size(); ++i)
+            {
+                auto& l = r.dmxLanes[i];
+                auto& rl = right.dmxLanes[i];
+                const int v = l.valueAt (cut);
+                rl.points.clear();
+                rl.points.push_back ({ 0.0, v });
+                std::vector<DmxPoint> keep;
+                for (auto& pt : l.points)
+                {
+                    if (pt.beat < cut - 1e-9) keep.push_back (pt);
+                    else if (pt.beat > cut + 1e-9) rl.points.push_back ({ pt.beat - cut, pt.value });
+                }
+                keep.push_back ({ cut, v });
+                l.points = keep;
+            }
+            break;
+    }
+    r.lengthBeats = cut;
+    return right;
+}
+
 juce::String Project::newId()
 {
     return juce::Uuid().toString().substring (0, 12);
@@ -148,7 +225,9 @@ juce::Colour Project::defaultColourFor (Track::Type type, int index)
     // with a little variation so neighbouring tracks are easy to tell apart.
     static const juce::uint32 audio[] = { 0xff3f8fdb, 0xff2fa7c9, 0xff4f78e0, 0xff35a0b8 };
     static const juce::uint32 inst[]  = { 0xff4fbf5a, 0xff76c043, 0xff3fae7c, 0xff9bc23a };
-    auto& table = type == Track::Type::audio ? audio : inst;
+    static const juce::uint32 dmx[]   = { 0xffd9a23f, 0xffe08a3a, 0xffc9b23a, 0xffe0703f };
+    static const juce::uint32 video[] = { 0xffa05fd6, 0xff8a5fe0, 0xffb85fc8, 0xff7d6be0 };
+    auto& table = type == Track::Type::audio ? audio : type == Track::Type::dmx ? dmx : type == Track::Type::video ? video : inst;
     return juce::Colour (table[index % 4]);
 }
 
@@ -162,7 +241,8 @@ Track& Project::addTrack (Track::Type type, const juce::String& trackName)
         if (existing->type == type)
             ++count;
     t->name = trackName.isNotEmpty() ? trackName
-                                     : (type == Track::Type::audio ? "Audio " : "Inst ") + juce::String (count + 1);
+                                     : (type == Track::Type::audio ? "Audio " : type == Track::Type::dmx ? "DMX "
+                                        : type == Track::Type::video ? "Video " : "Inst ") + juce::String (count + 1);
     t->colour = defaultColourFor (type, count);
     t->pushToLive();
     auto& ref = *t;
@@ -404,7 +484,11 @@ void Project::clearUndoHistory()
 static void readTrackFields (Track& t, const juce::var& tv, const juce::File& base, int index)
 {
     const auto type = tv["type"].toString();
-    t.type = type == "instrument" ? Track::Type::instrument : type == "aux" ? Track::Type::aux : Track::Type::audio;
+    t.type = type == "instrument" ? Track::Type::instrument : type == "aux" ? Track::Type::aux
+           : type == "dmx" ? Track::Type::dmx : type == "video" ? Track::Type::video : Track::Type::audio;
+    t.dmxUniverse = tv.hasProperty ("dmxUniverse") ? juce::jmax (1, (int) tv["dmxUniverse"]) : 1;
+    t.videoDisplay = juce::jmax (0, (int) tv["videoDisplay"]);
+    t.videoOpacity = tv.hasProperty ("videoOpacity") ? (float) (double) tv["videoOpacity"] : 1.0f;
     t.name = tv["name"].toString();
     t.colour = tv["colour"].toString().isNotEmpty() ? juce::Colour::fromString (tv["colour"].toString())
                                                     : Project::defaultColourFor (t.type, index);
@@ -514,7 +598,8 @@ juce::var regionToVar (const Region& r, const juce::File& base)
 {
     auto* o = new juce::DynamicObject();
     o->setProperty ("id", r.id);
-    o->setProperty ("kind", r.kind == Region::Kind::audio ? "audio" : "midi");
+    o->setProperty ("kind", r.kind == Region::Kind::audio ? "audio" : r.kind == Region::Kind::midi ? "midi"
+                          : r.kind == Region::Kind::dmx ? "dmx" : "video");
     o->setProperty ("name", r.name);
     o->setProperty ("start", r.startBeat);
     o->setProperty ("length", r.lengthBeats);
@@ -526,6 +611,26 @@ juce::var regionToVar (const Region& r, const juce::File& base)
         o->setProperty ("gain", r.gainDb);
         o->setProperty ("fadeIn", r.fadeInSeconds);
         o->setProperty ("fadeOut", r.fadeOutSeconds);
+    }
+    else if (r.kind == Region::Kind::video)
+    {
+        o->setProperty ("file", pathRelativeTo (r.videoFile, base));
+        o->setProperty ("offset", r.sourceOffsetSeconds);
+    }
+    else if (r.kind == Region::Kind::dmx)
+    {
+        juce::Array<juce::var> lanes;
+        for (auto& l : r.dmxLanes)
+        {
+            auto* lo = new juce::DynamicObject();
+            lo->setProperty ("channel", l.channel);
+            juce::Array<juce::var> pts;
+            for (auto& pt : l.points)
+                pts.add (juce::Array<juce::var> { pt.beat, pt.value });
+            lo->setProperty ("points", pts);
+            lanes.add (juce::var (lo));
+        }
+        o->setProperty ("lanes", lanes);
     }
     else
     {
@@ -546,7 +651,9 @@ Region regionFromVar (const juce::var& v, const juce::File& base)
     r.id = v["id"].toString();
     if (r.id.isEmpty())
         r.id = Project::newId();
-    r.kind = v["kind"].toString() == "midi" ? Region::Kind::midi : Region::Kind::audio;
+    const auto kind = v["kind"].toString();
+    r.kind = kind == "midi" ? Region::Kind::midi : kind == "dmx" ? Region::Kind::dmx
+           : kind == "video" ? Region::Kind::video : Region::Kind::audio;
     r.name = v["name"].toString();
     r.startBeat = (double) v["start"];
     r.lengthBeats = (double) v["length"];
@@ -558,6 +665,25 @@ Region regionFromVar (const juce::var& v, const juce::File& base)
         r.gainDb = (float) (double) v["gain"];
         r.fadeInSeconds = (double) v["fadeIn"];
         r.fadeOutSeconds = (double) v["fadeOut"];
+    }
+    else if (r.kind == Region::Kind::video)
+    {
+        r.videoFile = resolvePath (v["file"].toString(), base);
+        r.sourceOffsetSeconds = (double) v["offset"];
+    }
+    else if (r.kind == Region::Kind::dmx)
+    {
+        if (auto* lanes = v["lanes"].getArray())
+            for (auto& lv : *lanes)
+            {
+                DmxLane l;
+                l.channel = juce::jlimit (1, 512, (int) lv["channel"]);
+                if (auto* pts = lv["points"].getArray())
+                    for (auto& pv : *pts)
+                        l.points.push_back ({ (double) pv[0], juce::jlimit (0, 255, (int) pv[1]) });
+                std::sort (l.points.begin(), l.points.end(), [] (auto& a, auto& b) { return a.beat < b.beat; });
+                r.dmxLanes.push_back (l);
+            }
     }
     else if (auto* notes = v["notes"].getArray())
     {
@@ -595,7 +721,15 @@ static juce::var trackToVar (const Track& t, const juce::File& base, bool includ
 {
     auto* o = new juce::DynamicObject();
     o->setProperty ("id", t.id);
-    o->setProperty ("type", t.type == Track::Type::instrument ? "instrument" : t.type == Track::Type::aux ? "aux" : "audio");
+    o->setProperty ("type", t.type == Track::Type::instrument ? "instrument" : t.type == Track::Type::aux ? "aux"
+                          : t.type == Track::Type::dmx ? "dmx" : t.type == Track::Type::video ? "video" : "audio");
+    if (t.type == Track::Type::dmx)
+        o->setProperty ("dmxUniverse", t.dmxUniverse);
+    if (t.type == Track::Type::video)
+    {
+        o->setProperty ("videoDisplay", t.videoDisplay);
+        o->setProperty ("videoOpacity", t.videoOpacity);
+    }
     o->setProperty ("name", t.name);
     o->setProperty ("colour", t.colour.toString());
     o->setProperty ("volume", t.volumeDb);

@@ -4,6 +4,8 @@
 #include "Inspector.h"
 #include "Mixer.h"
 #include "PianoRoll.h"
+#include "DmxEditor.h"
+#include "../Dmx/DmxOutput.h"
 #include "TracksArea.h"
 
 namespace thinkin
@@ -42,7 +44,7 @@ public:
 
     // ---- testing aids
     void buildDemoProject();
-    enum class BottomPane { none, mixer, pianoRoll };
+    enum class BottomPane { none, mixer, pianoRoll, dmxEditor };
     void showBottomPane (BottomPane);
     void showInspector (bool);
     void selectFirstMidiRegion();
@@ -62,7 +64,7 @@ private:
     void doExportStems();
     void doExportMidi();
     void doBounceMix();
-    void showAudioSettings();
+    void showAudioSettings (int tab = 0);
     void showPluginManager();
     void showMessage (const juce::String& title, const juce::String& text);
     void showTransferHelp();
@@ -108,6 +110,8 @@ private:
     std::unique_ptr<TracksArea> tracksArea;
     std::unique_ptr<Mixer> mixer;
     std::unique_ptr<PianoRoll> pianoRoll;
+    std::unique_ptr<DmxEditor> dmxEditor;
+    std::unique_ptr<DmxOutput> dmx;
     std::unique_ptr<Divider> divider;
     std::unique_ptr<ToolPalette> toolPalette;
     juce::TooltipWindow tooltips { this, 600 };
