@@ -23,6 +23,46 @@ void Track::pushToLive()
     live->monitor.store (monitor);
 }
 
+void OutputStrip::pushToLive()
+{
+    live->gain.store (volumeDb <= -96.0f ? 0.0f : juce::Decibels::decibelsToGain (volumeDb));
+    live->pan.store (balance);
+    live->mute.store (mute);
+}
+
+juce::String OutputRoute::label() const
+{
+    switch (kind)
+    {
+        case Kind::stereoOut: return "Stereo Out";
+        case Kind::none:      return "No Output";
+        case Kind::device:    break;
+    }
+    return stereo ? "Output " + juce::String (first + 1) + "-" + juce::String (first + 2)
+                  : "Output " + juce::String (first + 1);
+}
+
+OutputRoute OutputRoute::fromLabel (const juce::String& text)
+{
+    const auto s = text.trim();
+    if (s.equalsIgnoreCase ("No Output"))
+        return none();
+    if (! s.startsWithIgnoreCase ("Output "))
+        return stereoOut();
+    const auto rest = s.fromFirstOccurrenceOf (" ", false, false);
+    const int a = rest.upToFirstOccurrenceOf ("-", false, false).getIntValue();
+    if (a < 1)
+        return stereoOut();
+    if (rest.containsChar ('-'))
+    {
+        const int b = rest.fromFirstOccurrenceOf ("-", false, false).getIntValue();
+        if (b != a + 1)
+            return stereoOut();
+        return a == 1 ? stereoOut() : device (a - 1, true);   // Output 1-2 is the Stereo Out
+    }
+    return device (a - 1, false);
+}
+
 Region* Track::findRegion (const juce::String& regionId)
 {
     for (auto& r : regions)
@@ -164,9 +204,35 @@ void Project::clear()
     cycleEndBeat = 16.0;
     cycleEnabled = false;
     masterVolumeDb = 0.0f;
+    clickOutput = OutputRoute::stereoOut();
+    outputStrips.clear();
     projectFile = juce::File();
     clearUndoHistory();
     dirty = false;
+}
+
+OutputStrip& Project::outputStrip (const OutputRoute& route)
+{
+    auto& strip = outputStrips[route.label()];
+    return strip;
+}
+
+std::vector<OutputRoute> Project::usedOutputs() const
+{
+    std::vector<OutputRoute> used;
+    auto add = [&used] (const OutputRoute& r)
+    {
+        if (r.kind == OutputRoute::Kind::device && std::find (used.begin(), used.end(), r) == used.end())
+            used.push_back (r);
+    };
+    for (auto& t : tracks)
+        add (t->output);
+    add (clickOutput);
+    std::sort (used.begin(), used.end(), [] (const OutputRoute& a, const OutputRoute& b)
+    {
+        return a.first != b.first ? a.first < b.first : a.stereo && ! b.stereo;
+    });
+    return used;
 }
 
 //==============================================================================
@@ -175,6 +241,8 @@ void Project::changed (bool structure)
     dirty = true;
     for (auto& t : tracks)
         t->pushToLive();
+    for (auto& [label, strip] : outputStrips)
+        strip.pushToLive();
     listeners.call ([structure] (Listener& l) { l.projectChanged (structure); });
 }
 
@@ -254,6 +322,7 @@ void Project::restore (const juce::var& state)
             t->monitor = (bool) tv["monitor"];
             t->inputChannel = (int) tv["input"];
             t->stereoInput = (bool) tv["stereoInput"];
+            t->output = OutputRoute::fromLabel (tv["output"].toString());
             t->regions.clear();
             if (auto* regs = tv["regions"].getArray())
                 for (auto& rv : *regs)
@@ -388,6 +457,7 @@ juce::var Project::arrangementToVar (bool includePluginState) const
         o->setProperty ("monitor", t->monitor);
         o->setProperty ("input", t->inputChannel);
         o->setProperty ("stereoInput", t->stereoInput);
+        o->setProperty ("output", t->output.label());
         juce::Array<juce::var> regs;
         for (auto& r : t->regions)
             regs.add (regionToVar (r, base));
@@ -431,6 +501,7 @@ void Project::arrangementFromVar (const juce::var& v, const juce::File& base)
             t->monitor = (bool) tv["monitor"];
             t->inputChannel = (int) tv["input"];
             t->stereoInput = (bool) tv["stereoInput"];
+            t->output = OutputRoute::fromLabel (tv["output"].toString());
             if (auto* regs = tv["regions"].getArray())
                 for (auto& rv : *regs)
                     t->regions.push_back (regionFromVar (rv, base));

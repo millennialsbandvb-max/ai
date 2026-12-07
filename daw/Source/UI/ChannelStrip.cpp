@@ -95,6 +95,16 @@ private:
 //==============================================================================
 ChannelStrip::ChannelStrip (EditorContext& c, const juce::String& id) : ctx (c), trackId (id)
 {
+    init();
+}
+
+ChannelStrip::ChannelStrip (EditorContext& c, const OutputRoute& r) : ctx (c), outputStripMode (true), route (r)
+{
+    init();
+}
+
+void ChannelStrip::init()
+{
     auto* t = track();
     if (t != nullptr)
     {
@@ -129,7 +139,12 @@ ChannelStrip::ChannelStrip (EditorContext& c, const juce::String& id) : ctx (c),
     pan.onDragStart = [this] { ctx.project.beginEdit ("Pan"); };
     pan.onValueChange = [this]
     {
-        if (auto* tr = track())
+        if (auto* os = outStrip())
+        {
+            os->balance = (float) pan.getValue();
+            os->pushToLive();
+        }
+        else if (auto* tr = track())
         {
             tr->pan = (float) pan.getValue();
             tr->pushToLive();
@@ -137,19 +152,26 @@ ChannelStrip::ChannelStrip (EditorContext& c, const juce::String& id) : ctx (c),
     };
     pan.onDragEnd = [this] { ctx.project.changed (false); };
     addChildComponent (pan);
-    pan.setVisible (! isMaster());
+    pan.setVisible (isOutputStrip() ? route.stereo : ! isMaster());
+    if (isOutputStrip())
+        pan.setTooltip ("Balance");
 
     fader.setSliderStyle (juce::Slider::LinearVertical);
     fader.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     fader.setRange (-96.0, 6.0, 0.1);
     fader.setSkewFactorFromMidPoint (-10.0);
     fader.setDoubleClickReturnValue (true, 0.0);
-    fader.onDragStart = [this] { if (! isMaster()) ctx.project.beginEdit ("Volume"); };
+    fader.onDragStart = [this] { if (track() != nullptr) ctx.project.beginEdit ("Volume"); };
     fader.onValueChange = [this]
     {
         const float db = (float) fader.getValue();
         dbLabel.setText (db <= -95.9f ? "-inf" : juce::String (db, 1), juce::dontSendNotification);
-        if (isMaster())
+        if (auto* os = outStrip())
+        {
+            os->volumeDb = db;
+            os->pushToLive();
+        }
+        else if (isMaster())
         {
             ctx.project.masterVolumeDb = db;
             ctx.engine.setMasterVolumeDb (db);
@@ -188,7 +210,22 @@ ChannelStrip::ChannelStrip (EditorContext& c, const juce::String& id) : ctx (c),
         };
         addAndMakeVisible (b);
     };
-    if (! isMaster())
+    if (isOutputStrip())
+    {
+        muteB.setColour (juce::TextButton::buttonOnColourId, theme::mute);
+        muteB.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+        muteB.setTooltip ("Mute");
+        muteB.onClick = [this]
+        {
+            if (auto* os = outStrip())
+            {
+                os->mute = ! os->mute;
+                ctx.project.changed (false);
+            }
+        };
+        addAndMakeVisible (muteB);
+    }
+    else if (! isMaster())
     {
         setup (muteB, theme::mute, "Mute", [] (Track& tr) -> bool& { return tr.mute; });
         setup (soloB, theme::solo, "Solo", [] (Track& tr) -> bool& { return tr.solo; });
@@ -225,7 +262,15 @@ void ChannelStrip::updateInputBox()
 
 void ChannelStrip::refresh()
 {
-    if (isMaster())
+    if (auto* os = outStrip())
+    {
+        fader.setValue (os->volumeDb, juce::dontSendNotification);
+        pan.setValue (os->balance, juce::dontSendNotification);
+        muteB.setToggleState (os->mute, juce::dontSendNotification);
+        nameLabel.setText (route.label(), juce::dontSendNotification);
+        nameLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xff4a4a50));
+    }
+    else if (isMaster())
     {
         fader.setValue (ctx.project.masterVolumeDb, juce::dontSendNotification);
         nameLabel.setText ("Stereo Out", juce::dontSendNotification);
@@ -253,6 +298,11 @@ void ChannelStrip::refresh()
 
 void ChannelStrip::timerCallback()
 {
+    if (auto* os = outStrip())
+    {
+        meter->setLevels (os->live->peakL.exchange (0.0f), os->live->peakR.exchange (0.0f));
+        return;
+    }
     if (isMaster())
     {
         meter->setLevels (ctx.engine.takeMasterPeak (0), ctx.engine.takeMasterPeak (1));
@@ -277,12 +327,20 @@ void ChannelStrip::paint (juce::Graphics& g)
         g.drawText ("AUDIO FX", 4, fxLabelY, getWidth() - 8, 11, juce::Justification::centred);
     }
     g.drawText ("OUTPUT", 4, outputY, getWidth() - 8, 11, juce::Justification::centred);
-    auto out = juce::Rectangle<int> (5, outputY + 12, getWidth() - 10, 18);
-    g.setColour (juce::Colour (0xff222225));
-    g.fillRoundedRectangle (out.toFloat(), 3.0f);
-    g.setColour (theme::text);
+    outputBox = juce::Rectangle<int> (5, outputY + 12, getWidth() - 10, 18);
+    const bool routable = t != nullptr;
+    const auto outText = t != nullptr ? t->output.label() : (isOutputStrip() ? route.label() : juce::String ("Output 1-2"));
+    const bool direct = t != nullptr && t->output.kind == OutputRoute::Kind::device;
+    g.setColour (direct ? juce::Colour (0xff3a3f58) : juce::Colour (0xff222225));
+    g.fillRoundedRectangle (outputBox.toFloat(), 3.0f);
+    if (routable)
+    {
+        g.setColour (theme::outline);
+        g.drawRoundedRectangle (outputBox.toFloat().reduced (0.5f), 3.0f, 1.0f);
+    }
+    g.setColour (t != nullptr && t->output.kind == OutputRoute::Kind::none ? theme::textDim : theme::text);
     g.setFont (theme::font (10.5f));
-    g.drawText (isMaster() ? "Output 1-2" : "Stereo Out", out, juce::Justification::centred);
+    g.drawText (outText, outputBox, juce::Justification::centred);
 
     // Fader scale.
     g.setColour (theme::textDim);
@@ -320,7 +378,7 @@ void ChannelStrip::resized()
         if (i < visibleSlots)
             insertSlots[i]->setBounds (r.removeFromTop (slotH));
     }
-    if (isMaster())
+    if (isMaster() || isOutputStrip())
         r.removeFromTop (14 + slotH * juce::jlimit (0, TrackProcessors::numInserts, (r.getHeight() - fixed - 14 - 120) / slotH));
     r.removeFromTop (6);
     outputY = r.getY();
@@ -346,10 +404,73 @@ void ChannelStrip::resized()
     repaint();
 }
 
-void ChannelStrip::mouseDown (const juce::MouseEvent&)
+void ChannelStrip::mouseDown (const juce::MouseEvent& e)
 {
-    if (auto* t = track())
-        ctx.selectTrack (t);
+    auto* t = track();
+    if (t == nullptr)
+        return;
+    ctx.selectTrack (t);
+    if (! outputBox.contains (e.getPosition()))
+        return;
+
+    juce::Component::SafePointer<ChannelStrip> safe (this);
+    showOutputMenu (ctx, localAreaToGlobal (outputBox), t->output, [safe] (const OutputRoute& chosen)
+    {
+        if (safe == nullptr)
+            return;
+        if (auto* tr = safe->track(); tr != nullptr && tr->output != chosen)
+        {
+            safe->ctx.project.beginEdit ("Output");
+            tr->output = chosen;
+            safe->ctx.project.changed (true);
+        }
+    });
+}
+
+void ChannelStrip::showOutputMenu (EditorContext& ctx, juce::Rectangle<int> screenArea, const OutputRoute& current,
+                                   std::function<void (const OutputRoute&)> onChosen)
+{
+    juce::StringArray names;
+    if (auto* dev = ctx.engine.getDeviceManager().getCurrentAudioDevice())
+        names = dev->getOutputChannelNames();
+    const int count = juce::jlimit (2, 128, names.size());
+
+    std::vector<OutputRoute> routes;
+    auto add = [&routes, &current] (juce::PopupMenu& menu, const OutputRoute& r)
+    {
+        routes.push_back (r);
+        menu.addItem ((int) routes.size(), r.label(), true, r == current);
+    };
+
+    juce::PopupMenu m;
+    add (m, OutputRoute::none());
+    add (m, OutputRoute::stereoOut());
+
+    juce::PopupMenu outputs;
+    outputs.addSectionHeader ("Mono");
+    for (int i = 0; i < count; ++i)
+        add (outputs, OutputRoute::device (i, false));
+    outputs.addSectionHeader ("Stereo");
+    for (int i = 0; i + 1 < count; i += 2)
+    {
+        if (i == 0)
+        {
+            // Output 1-2 is where the Stereo Out plays: picking it means Stereo Out.
+            routes.push_back (OutputRoute::stereoOut());
+            outputs.addItem ((int) routes.size(), "Output 1-2", true, current == OutputRoute::stereoOut());
+            continue;
+        }
+        add (outputs, OutputRoute::device (i, true));
+    }
+    const bool inOutputs = current.kind == OutputRoute::Kind::device;
+    m.addSubMenu ("Output", outputs, true, nullptr, inOutputs);
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (screenArea).withMinimumWidth (140),
+                     [routes, onChosen] (int result)
+    {
+        if (result > 0 && result <= (int) routes.size() && onChosen)
+            onChosen (routes[(size_t) result - 1]);
+    });
 }
 
 void ChannelStrip::showSlotMenu (int slotIndex, juce::Component& target)

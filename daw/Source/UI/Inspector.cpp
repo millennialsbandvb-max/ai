@@ -139,6 +139,16 @@ void Inspector::refresh()
         resized();
     }
     if (trackStrip) trackStrip->refresh();
+
+    const auto dest = t != nullptr && t->output.kind == OutputRoute::Kind::device ? t->output : OutputRoute::stereoOut();
+    if (dest.label() != shownDestination)
+    {
+        shownDestination = dest.label();
+        masterStrip = dest.kind == OutputRoute::Kind::device ? std::make_unique<ChannelStrip> (ctx, dest)
+                                                             : std::make_unique<ChannelStrip> (ctx, juce::String());
+        addAndMakeVisible (*masterStrip);
+        resized();
+    }
     masterStrip->refresh();
 }
 

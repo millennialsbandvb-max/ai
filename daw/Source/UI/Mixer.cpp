@@ -24,11 +24,19 @@ void Mixer::projectChanged (bool)
     bool same = channelStrips.size() == (int) ctx.project.tracks.size();
     for (int i = 0; same && i < channelStrips.size(); ++i)
         same = channelStrips[i]->getTrackId() == ctx.project.tracks[(size_t) i]->id;
+    const auto used = ctx.project.usedOutputs();
+    same = same && (int) used.size() == outputStrips.size();
+    for (int i = 0; same && i < outputStrips.size(); ++i)
+        same = outputStrips[i]->getOutputRoute() == used[(size_t) i];
     if (! same)
         rebuild();
     else
+    {
         for (auto* s : channelStrips)
             s->refresh();
+        for (auto* s : outputStrips)
+            s->refresh();
+    }
     master->refresh();
 }
 
@@ -37,6 +45,9 @@ void Mixer::rebuild()
     channelStrips.clear();
     for (auto& t : ctx.project.tracks)
         strips.addAndMakeVisible (channelStrips.add (new ChannelStrip (ctx, t->id)));
+    outputStrips.clear();
+    for (auto& route : ctx.project.usedOutputs())
+        strips.addAndMakeVisible (outputStrips.add (new ChannelStrip (ctx, route)));
     resized();
 }
 
@@ -54,9 +65,15 @@ void Mixer::resized()
     r.removeFromRight (6);
     viewport.setBounds (r);
     const int h = r.getHeight() - viewport.getScrollBarThickness();
-    strips.setSize (juce::jmax (r.getWidth(), channelStrips.size() * ChannelStrip::preferredWidth), h);
+    const int w = ChannelStrip::preferredWidth;
+    const int gap = outputStrips.isEmpty() ? 0 : 6;
+    const int total = (channelStrips.size() + outputStrips.size()) * w + gap;
+    strips.setSize (juce::jmax (r.getWidth(), total), h);
     for (int i = 0; i < channelStrips.size(); ++i)
-        channelStrips[i]->setBounds (i * ChannelStrip::preferredWidth, 0, ChannelStrip::preferredWidth, h);
+        channelStrips[i]->setBounds (i * w, 0, w, h);
+    // Output strips sit at the right-hand end, next to the Stereo Out.
+    for (int i = 0; i < outputStrips.size(); ++i)
+        outputStrips[i]->setBounds (strips.getWidth() - (outputStrips.size() - i) * w, 0, w, h);
 }
 
 } // namespace thinkin

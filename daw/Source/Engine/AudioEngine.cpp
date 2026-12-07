@@ -52,10 +52,12 @@ void AudioEngine::openAudioDevice()
         DBG ("Audio device: " << error);
     }
 
-    if (auto* dev = deviceManager.getCurrentAudioDevice())
+    // A saved setup keeps its channel choice; a first run switches on every
+    // input and output of the interface.
+    if (auto* dev = deviceManager.getCurrentAudioDevice(); dev != nullptr && saved != nullptr
+        && saved->getStringAttribute ("thinkinChannels") == "all")
         lastDeviceKey = dev->getTypeName() + "/" + dev->getName();
-    if (saved == nullptr)
-        enableAllInputsIfNewDevice();   // first run: no saved channel choice yet
+    enableAllChannelsIfNewDevice();
     deviceManager.addChangeListener (this);
 
     for (auto& input : juce::MidiInput::getAvailableDevices())
@@ -66,27 +68,32 @@ void AudioEngine::openAudioDevice()
 
 void AudioEngine::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    enableAllInputsIfNewDevice();
+    enableAllChannelsIfNewDevice();
 }
 
-void AudioEngine::enableAllInputsIfNewDevice()
+void AudioEngine::enableAllChannelsIfNewDevice()
 {
     auto* dev = deviceManager.getCurrentAudioDevice();
     if (dev == nullptr)
         return;
     const auto key = dev->getTypeName() + "/" + dev->getName();
-    const int available = dev->getInputChannelNames().size();
-    if (key == lastDeviceKey && dev->getActiveInputChannels().countNumberOfSetBits() > 0)
+    if (key == lastDeviceKey)
         return;
     lastDeviceKey = key;
-    if (available <= 0 || dev->getActiveInputChannels().countNumberOfSetBits() == available)
+    const int ins = juce::jmin ((int) inputIndex.size(), dev->getInputChannelNames().size());
+    const int outs = juce::jmin ((int) outputIndex.size(), dev->getOutputChannelNames().size());
+    if (dev->getActiveInputChannels().countNumberOfSetBits() == ins
+        && dev->getActiveOutputChannels().countNumberOfSetBits() == outs)
         return;
 
     auto setup = deviceManager.getAudioDeviceSetup();
     setup.useDefaultInputChannels = false;
+    setup.useDefaultOutputChannels = false;
     setup.inputChannels.clear();
-    setup.inputChannels.setRange (0, available, true);
-    deviceManager.setAudioDeviceSetup (setup, true);   // re-sends a change message; the key now matches
+    setup.inputChannels.setRange (0, ins, true);
+    setup.outputChannels.clear();
+    setup.outputChannels.setRange (0, outs, true);
+    deviceManager.setAudioDeviceSetup (setup, true);   // sends a change message; the key now matches
 }
 
 void AudioEngine::saveDeviceSetup()
@@ -94,7 +101,10 @@ void AudioEngine::saveDeviceSetup()
     if (auto* settings = pluginHost.getSettings())
     {
         if (auto xml = deviceManager.createStateXml())
+        {
+            xml->setAttribute ("thinkinChannels", "all");
             settings->setValue ("audioDeviceState", xml.get());
+        }
         settings->saveIfNeeded();
     }
 }
@@ -248,6 +258,7 @@ std::unique_ptr<AudioEngine::Snapshot> AudioEngine::buildSnapshot()
         ts->id = t->id;
         ts->live = t->live;
         ts->procs = t->processors;
+        ts->output = t->output;
         ts->instrument = t->type == Track::Type::instrument;
         ts->inputChannel = t->inputChannel;
         ts->stereoInput = t->stereoInput;
@@ -310,6 +321,13 @@ std::unique_ptr<AudioEngine::Snapshot> AudioEngine::buildSnapshot()
         });
         s->tracks.push_back (std::move (ts));
     }
+    for (auto& route : project.usedOutputs())
+    {
+        auto& strip = project.outputStrip (route);
+        strip.pushToLive();
+        s->outputs.push_back ({ route, strip.live });
+    }
+    s->clickOutput = project.clickOutput;
     return s;
 }
 
@@ -330,10 +348,19 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     sampleRate = device->getCurrentSampleRate();
     blockSize = juce::jmax (32, device->getCurrentBufferSizeSamples());
     recordLatency = device->getInputLatencyInSamples() + device->getOutputLatencyInSamples();
+    auto mapChannels = [] (const juce::BigInteger& active, std::array<int, 128>& map)
+    {
+        int next = 0;
+        for (size_t ch = 0; ch < map.size(); ++ch)
+            map[ch] = active[(int) ch] ? next++ : -1;
+    };
+    mapChannels (device->getActiveInputChannels(), inputIndex);
+    mapChannels (device->getActiveOutputChannels(), outputIndex);
+    numDeviceOutputs = juce::jmin ((int) outputIndex.size(), device->getOutputChannelNames().size());
     {
         const juce::ScopedLock sl (callbackLock);
         prepareAllProcessors();
-        mixBuffer.setSize (2, blockSize);
+        mixBuffer.setSize (2 + numDeviceOutputs, blockSize);
         midiCollector.reset (sampleRate);
     }
     deviceRunning = true;
@@ -397,8 +424,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
             bool ok = true;
             for (int c = 0; c < take->numChannels; ++c)
             {
-                const int in = take->inputChannel + c;
-                if (in < numInputs && inputs[in] != nullptr)
+                const int dev = take->inputChannel + c;
+                const int in = dev >= 0 && dev < (int) inputIndex.size() ? inputIndex[(size_t) dev] : -1;
+                if (in >= 0 && in < numInputs && inputs[in] != nullptr)
                     chans[c] = inputs[in];
                 else
                     ok = false;
@@ -416,6 +444,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
     ctx.liveInput = true;
     ctx.inputs = inputs;
     ctx.numInputs = numInputs;
+    ctx.inputIndex = &inputIndex;
     ctx.liveMidi = &liveMidiBuffer;
     ctx.thruTarget = selectedLive.load();
     for (auto& ts : snap.tracks)
@@ -423,7 +452,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
             ctx.anyArmedInstrument = true;
 
     if (mixBuffer.getNumSamples() < numSamples)
-        mixBuffer.setSize (2, numSamples, false, false, true);
+        mixBuffer.setSize (mixBuffer.getNumChannels(), numSamples, false, false, true);
     mixBuffer.clear();
 
     const int capacity = snap.tracks.empty() ? numSamples : snap.tracks.front()->scratch.getNumSamples();
@@ -452,10 +481,20 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
     if (isPlaying)
         publishedPosition.store (positionSamples);
 
+    // Stereo Out (channels 0-1 of the mix) plays on Output 1-2, as in Logic.
     const float master = masterGain.load();
-    mixBuffer.applyGain (0, numSamples, master);
+    mixBuffer.applyGain (0, 0, numSamples, master);
+    mixBuffer.applyGain (1, 0, numSamples, master);
     masterPeakL.store (juce::jmax (masterPeakL.load(), mixBuffer.getMagnitude (0, 0, numSamples)));
     masterPeakR.store (juce::jmax (masterPeakR.load(), mixBuffer.getMagnitude (1, 0, numSamples)));
+
+    auto deviceOut = [&] (int deviceChannel) -> float*
+    {
+        if (deviceChannel < 0 || deviceChannel >= (int) outputIndex.size())
+            return nullptr;
+        const int idx = outputIndex[(size_t) deviceChannel];
+        return idx >= 0 && idx < numOutputs ? outputs[idx] : nullptr;
+    };
 
     if (numOutputs == 1 && outputs[0] != nullptr)
     {
@@ -464,9 +503,62 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
     }
     else
     {
-        for (int ch = 0; ch < juce::jmin (2, numOutputs); ++ch)
-            if (outputs[ch] != nullptr)
-                juce::FloatVectorOperations::copy (outputs[ch], mixBuffer.getReadPointer (ch), numSamples);
+        for (int ch = 0; ch < 2; ++ch)
+            if (auto* dst = deviceOut (ch))
+                juce::FloatVectorOperations::add (dst, mixBuffer.getReadPointer (ch), numSamples);
+    }
+
+    // Output channel strips: what tracks sent straight to an interface output.
+    for (auto& o : snap.outputs)
+    {
+        const int first = 2 + o.route.first;
+        if (first >= mixBuffer.getNumChannels())
+            continue;
+        auto& live = *o.live;
+        const float gain = live.mute.load() ? 0.0f : live.gain.load();
+        const float bal = live.pan.load();
+        const int n = o.route.stereo && first + 1 < mixBuffer.getNumChannels() ? 2 : 1;
+        for (int c = 0; c < n; ++c)
+        {
+            const float g = n == 1 ? gain : gain * (c == 0 ? (bal > 0.0f ? 1.0f - bal : 1.0f) : (bal < 0.0f ? 1.0f + bal : 1.0f));
+            mixBuffer.applyGain (first + c, 0, numSamples, g);
+            auto& peak = c == 0 ? live.peakL : live.peakR;
+            const float level = mixBuffer.getMagnitude (first + c, 0, numSamples);
+            peak.store (juce::jmax (peak.load(), level));
+            if (n == 1)
+                live.peakR.store (juce::jmax (live.peakR.load(), level));
+            if (auto* dst = deviceOut (o.route.first + c))
+                juce::FloatVectorOperations::add (dst, mixBuffer.getReadPointer (first + c), numSamples);
+        }
+    }
+}
+
+void AudioEngine::addToDestination (juce::AudioBuffer<float>& out, const OutputRoute& route, const juce::AudioBuffer<float>& src,
+                                    int srcLeft, int srcRight, int srcStart, int outOffset, int num, float lg, float rg)
+{
+    switch (route.kind)
+    {
+        case OutputRoute::Kind::none:
+            return;
+        case OutputRoute::Kind::stereoOut:
+            out.addFrom (0, outOffset, src, srcLeft, srcStart, num, lg);
+            out.addFrom (1, outOffset, src, srcRight, srcStart, num, rg);
+            return;
+        case OutputRoute::Kind::device:
+            break;
+    }
+    const int first = 2 + route.first;
+    if (first >= out.getNumChannels())
+        return;   // offline bounce: only the Stereo Out is rendered, as in Logic
+    if (route.stereo && first + 1 < out.getNumChannels())
+    {
+        out.addFrom (first, outOffset, src, srcLeft, srcStart, num, lg);
+        out.addFrom (first + 1, outOffset, src, srcRight, srcStart, num, rg);
+    }
+    else
+    {
+        out.addFrom (first, outOffset, src, srcLeft, srcStart, num, lg * 0.5f);
+        out.addFrom (first, outOffset, src, srcRight, srcStart, num, rg * 0.5f);
     }
 }
 
@@ -559,8 +651,10 @@ void AudioEngine::renderChunk (Snapshot& snap, juce::int64 pos, int num, int out
             {
                 for (int ch = 0; ch < 2; ++ch)
                 {
-                    const int in = ts.inputChannel + (ts.stereoInput ? ch : 0);
-                    if (in < ctx.numInputs && ctx.inputs[in] != nullptr)
+                    const int dev = ts.inputChannel + (ts.stereoInput ? ch : 0);
+                    const int in = ctx.inputIndex == nullptr ? dev
+                                 : (dev >= 0 && dev < (int) ctx.inputIndex->size() ? (*ctx.inputIndex)[(size_t) dev] : -1);
+                    if (in >= 0 && in < ctx.numInputs && ctx.inputs[in] != nullptr)
                         buf.addFrom (ch, 0, ctx.inputs[in] + outOffset, num);
                 }
             }
@@ -590,8 +684,8 @@ void AudioEngine::renderChunk (Snapshot& snap, juce::int64 pos, int num, int out
         {
             live.peakL.store (juce::jmax (live.peakL.load(), buf.getMagnitude (0, 0, num) * lg));
             live.peakR.store (juce::jmax (live.peakR.load(), buf.getMagnitude (rightCh, 0, num) * rg));
-            out.addFrom (0, outOffset, buf, 0, 0, num, lg);
-            out.addFrom (1, outOffset, buf, rightCh, 0, num, rg);
+            // Stems (respectAll) ignore routing so every track is exported.
+            addToDestination (out, respectAll ? OutputRoute::stereoOut() : ts.output, buf, 0, rightCh, 0, outOffset, num, lg, rg);
         }
     }
 
@@ -605,6 +699,18 @@ void AudioEngine::renderMetronome (const Snapshot& snap, juce::int64 pos, int nu
     const double beatLen = snap.samplesPerBeat * 4.0 / project.timeSigDenominator;
     const int beatsInBar = juce::jmax (1, project.timeSigNumerator);
     const int clickLength = (int) (0.03 * snap.sampleRate);
+    // Logic's Metronome Settings > Output: the click can go to its own outputs
+    // (for a drummer's in-ears, say) instead of the Stereo Out.
+    int chA = 0, chB = 1;
+    if (snap.clickOutput.kind == OutputRoute::Kind::none)
+        chA = chB = -1;
+    else if (snap.clickOutput.kind == OutputRoute::Kind::device)
+    {
+        chA = 2 + snap.clickOutput.first;
+        chB = snap.clickOutput.stereo ? chA + 1 : -1;
+    }
+    if (chA >= out.getNumChannels()) chA = -1;
+    if (chB >= out.getNumChannels()) chB = -1;
     for (int i = 0; i < num; ++i)
     {
         const auto t = pos + i;
@@ -620,8 +726,8 @@ void AudioEngine::renderMetronome (const Snapshot& snap, juce::int64 pos, int nu
             const float env = (float) clickSamplesLeft / (float) clickLength;
             const float s = std::sin ((float) (juce::MathConstants<double>::twoPi * clickPhase)) * env * env * 0.4f;
             clickPhase += clickFreq / snap.sampleRate;
-            out.addSample (0, outOffset + i, s);
-            out.addSample (1, outOffset + i, s);
+            if (chA >= 0) out.addSample (chA, outOffset + i, s);
+            if (chB >= 0) out.addSample (chB, outOffset + i, s);
             --clickSamplesLeft;
         }
     }

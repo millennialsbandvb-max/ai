@@ -690,7 +690,7 @@ void MainComponent::doBounceMix()
 
 void MainComponent::showAudioSettings()
 {
-    auto* selector = new juce::AudioDeviceSelectorComponent (engine.getDeviceManager(), 0, 32, 1, 2, true, false, true, false);
+    auto* selector = new juce::AudioDeviceSelectorComponent (engine.getDeviceManager(), 0, 64, 1, 64, true, false, true, false);
     selector->setSize (560, 480);
     juce::DialogWindow::LaunchOptions o;
     o.content.setOwned (selector);
@@ -1000,6 +1000,20 @@ void MainComponent::selectFirstMidiRegion()
                 ctx.pianoRollRegionId = r.id;
                 return;
             }
+}
+
+void MainComponent::routeDemoToOutputs()
+{
+    if (project.tracks.size() >= 3)
+    {
+        project.tracks[1]->output = OutputRoute::device (2, true);    // Output 3-4
+        project.tracks[2]->output = OutputRoute::device (4, false);   // Output 5
+        project.clickOutput = OutputRoute::device (6, false);         // Output 7
+        project.outputStrip (OutputRoute::device (2, true)).volumeDb = -4.5f;
+        if (auto* t = project.tracks[1].get())
+            ctx.selectTrack (t);
+        project.changed (true);
+    }
 }
 
 } // namespace thinkin

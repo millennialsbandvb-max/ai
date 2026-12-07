@@ -69,6 +69,18 @@ bool save (Project& project, const juce::File& file, bool copyAudio, juce::Strin
     root->setProperty ("cycleEnd", project.cycleEndBeat);
     root->setProperty ("cycle", project.cycleEnabled);
     root->setProperty ("masterVolume", project.masterVolumeDb);
+    root->setProperty ("clickOutput", project.clickOutput.label());
+    juce::Array<juce::var> outputStrips;
+    for (auto& [label, strip] : project.outputStrips)
+    {
+        auto* so = new juce::DynamicObject();
+        so->setProperty ("output", label);
+        so->setProperty ("volume", strip.volumeDb);
+        so->setProperty ("balance", strip.balance);
+        so->setProperty ("mute", strip.mute);
+        outputStrips.add (juce::var (so));
+    }
+    root->setProperty ("outputStrips", outputStrips);
     juce::Array<juce::var> markers;
     for (auto& m : project.markers)
     {
@@ -115,6 +127,19 @@ bool load (Project& project, const juce::File& file, juce::String& error)
     project.cycleEndBeat = (double) v.getProperty ("cycleEnd", 16.0);
     project.cycleEnabled = (bool) v["cycle"];
     project.masterVolumeDb = (float) (double) v["masterVolume"];
+    project.clickOutput = OutputRoute::fromLabel (v["clickOutput"].toString());
+    if (auto* strips = v["outputStrips"].getArray())
+        for (auto& so : *strips)
+        {
+            const auto route = OutputRoute::fromLabel (so["output"].toString());
+            if (route.kind != OutputRoute::Kind::device)
+                continue;
+            auto& strip = project.outputStrip (route);
+            strip.volumeDb = (float) (double) so["volume"];
+            strip.balance = (float) (double) so["balance"];
+            strip.mute = (bool) so["mute"];
+            strip.pushToLive();
+        }
     if (auto* markers = v["markers"].getArray())
         for (auto& m : *markers)
             project.markers.push_back ({ (double) m["beat"], m["name"].toString() });

@@ -61,6 +61,41 @@ struct TrackLive
 };
 
 //==============================================================================
+// Where a channel strip sends its signal: Logic's Output slot. "Stereo Out" is
+// the main mix (played on Output 1-2); "Output 3-4" or "Output 5" go straight
+// to those interface outputs through an output channel strip.
+struct OutputRoute
+{
+    enum class Kind { stereoOut, device, none };
+    Kind kind = Kind::stereoOut;
+    int first = 0;          // device output channel, 0-based (kind == device)
+    bool stereo = true;
+
+    static OutputRoute stereoOut()                 { return {}; }
+    static OutputRoute none()                      { return { Kind::none, 0, true }; }
+    static OutputRoute device (int first, bool st) { return { Kind::device, first, st }; }
+
+    juce::String label() const;                    // "Stereo Out", "Output 3-4", "Output 5", "No Output"
+    static OutputRoute fromLabel (const juce::String&);
+    bool operator== (const OutputRoute& o) const
+    {
+        return kind == o.kind && (kind != Kind::device || (first == o.first && stereo == o.stereo));
+    }
+    bool operator!= (const OutputRoute& o) const { return ! operator== (o); }
+};
+
+// An output channel strip ("Output 3-4"): fader, balance and mute for what the
+// tracks routed to that output send there.
+struct OutputStrip
+{
+    float volumeDb = 0.0f;
+    float balance = 0.0f;
+    bool mute = false;
+    std::shared_ptr<TrackLive> live = std::make_shared<TrackLive>();
+    void pushToLive();
+};
+
+//==============================================================================
 // The instrument and insert effects of a track. Built-in instrument or VST3.
 struct PluginSlot
 {
@@ -95,6 +130,7 @@ struct Track
     bool mute = false, solo = false, armed = false, monitor = false;
     int inputChannel = 0;        // first device input channel used for recording
     bool stereoInput = false;
+    OutputRoute output;
     std::vector<Region> regions;
 
     std::shared_ptr<TrackLive> live = std::make_shared<TrackLive>();
@@ -136,7 +172,14 @@ public:
     double cycleStartBeat = 0.0, cycleEndBeat = 16.0;
     bool cycleEnabled = false;
     float masterVolumeDb = 0.0f;
+    OutputRoute clickOutput;     // where the metronome plays (Logic: Metronome Settings > Output)
     std::vector<Marker> markers;
+
+    // Output channel strips, keyed by OutputRoute::label(). Created on demand.
+    std::map<juce::String, OutputStrip> outputStrips;
+    OutputStrip& outputStrip (const OutputRoute&);
+    // Device outputs some track (or the click) is routed to, in channel order.
+    std::vector<OutputRoute> usedOutputs() const;
 
     std::vector<std::unique_ptr<Track>> tracks;
 

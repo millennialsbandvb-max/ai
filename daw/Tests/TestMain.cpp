@@ -376,6 +376,120 @@ static void testAaf (const juce::File& temp)
 #endif
 }
 
+// Stands in for an 18-in/18-out interface such as a Behringer X18.
+class FakeDevice : public juce::AudioIODevice
+{
+public:
+    FakeDevice() : AudioIODevice ("Fake X18", "Fake") {}
+    juce::StringArray names() const { juce::StringArray n; for (int i = 1; i <= 18; ++i) n.add ("Ch " + juce::String (i)); return n; }
+    juce::StringArray getOutputChannelNames() override { return names(); }
+    juce::StringArray getInputChannelNames() override  { return names(); }
+    juce::Array<double> getAvailableSampleRates() override { return { 48000.0 }; }
+    juce::Array<int> getAvailableBufferSizes() override    { return { 256 }; }
+    int getDefaultBufferSize() override { return 256; }
+    juce::String open (const juce::BigInteger&, const juce::BigInteger&, double, int) override { return {}; }
+    void close() override {}
+    bool isOpen() override { return true; }
+    void start (juce::AudioIODeviceCallback*) override {}
+    void stop() override {}
+    bool isPlaying() override { return true; }
+    juce::String getLastError() override { return {}; }
+    int getCurrentBufferSizeSamples() override { return 256; }
+    double getCurrentSampleRate() override { return 48000.0; }
+    int getCurrentBitDepth() override { return 24; }
+    juce::BigInteger getActiveOutputChannels() const override { juce::BigInteger b; b.setRange (0, 18, true); return b; }
+    juce::BigInteger getActiveInputChannels() const override  { juce::BigInteger b; b.setRange (0, 18, true); return b; }
+    int getOutputLatencyInSamples() override { return 0; }
+    int getInputLatencyInSamples() override  { return 0; }
+};
+
+static void testOutputRouting (const juce::File& temp)
+{
+    std::cout << "Output routing\n";
+    for (auto label : { "Stereo Out", "No Output", "Output 3-4", "Output 17-18", "Output 5", "Output 18" })
+        CHECK (OutputRoute::fromLabel (label).label() == label);
+    CHECK (OutputRoute::fromLabel ("Output 1-2") == OutputRoute::stereoOut());
+    CHECK (OutputRoute::fromLabel ("").kind == OutputRoute::Kind::stereoOut);
+    CHECK (OutputRoute::fromLabel ("Output 5") == OutputRoute::device (4, false));
+
+    Project p;
+    PluginHost host;
+    AudioEngine engine (p, host);
+    p.bpm = 120.0;
+    auto src = writeSine (temp.getChildFile ("route-src.wav"), 2.0, 200.0);
+    auto addAudio = [&] (const juce::String& name, const OutputRoute& route) -> Track&
+    {
+        auto& t = p.addTrack (Track::Type::audio, name);
+        Region r; r.id = Project::newId(); r.kind = Region::Kind::audio; r.audioFile = src;
+        r.startBeat = 0.0; r.lengthBeats = 4.0;
+        t.regions.push_back (r);
+        t.output = route;
+        return t;
+    };
+    addAudio ("Main", OutputRoute::stereoOut());
+    addAudio ("Wedge", OutputRoute::device (2, true));    // Output 3-4
+    addAudio ("Mono", OutputRoute::device (6, false));    // Output 7
+    addAudio ("Silent", OutputRoute::none());
+    p.clickOutput = OutputRoute::device (9, false);       // Output 10
+    p.outputStrip (OutputRoute::device (2, true)).volumeDb = -6.0f;
+    p.changed();
+
+    const auto used = p.usedOutputs();
+    CHECK (used.size() == 3);
+    if (used.size() == 3)
+        CHECK (used[0].label() == "Output 3-4" && used[1].label() == "Output 7" && used[2].label() == "Output 10");
+
+    // Live playback through an 18-channel interface.
+    FakeDevice dev;
+    engine.audioDeviceAboutToStart (&dev);
+    engine.rebuildSnapshot();
+    engine.setMetronome (true);
+    engine.setPositionBeats (0.25);   // between clicks, so only the tracks sound in the checked block
+    engine.play();
+    juce::AudioBuffer<float> ins (18, 256), outs (18, 256);
+    ins.clear();
+    float peaks[18] = {};
+    for (int block = 0; block < 120; ++block)   // 0.64 s: crosses the click on beat 2
+    {
+        engine.audioDeviceIOCallbackWithContext (ins.getArrayOfReadPointers(), 18, outs.getArrayOfWritePointers(), 18, 256, {});
+        for (int c = 0; c < 18; ++c)
+            peaks[c] = juce::jmax (peaks[c], outs.getMagnitude (c, 0, 256));
+    }
+    CHECK_NEAR (peaks[0], 0.5, 0.02);                // Stereo Out on Output 1-2
+    CHECK_NEAR (peaks[1], 0.5, 0.02);
+    CHECK_NEAR (peaks[2], 0.5 * 0.501, 0.02);        // Output 3-4 strip at -6 dB
+    CHECK_NEAR (peaks[3], 0.5 * 0.501, 0.02);
+    CHECK_NEAR (peaks[6], 0.5, 0.02);                // mono sum on Output 7
+    CHECK (peaks[7] < 1e-6f && peaks[4] < 1e-6f);    // nothing else leaks
+    CHECK (peaks[9] > 0.05f);                        // the click, on Output 10
+    engine.stop();
+    engine.audioDeviceStopped();
+
+    // A bounce is the Stereo Out only, as in Logic; stems export every track.
+    juce::String error;
+    auto mix = temp.getChildFile ("route-mix.wav");
+    CHECK (StemsIO::bounceMix (p, engine, mix, 24, error));
+    CHECK_NEAR (peakOf (mix), 0.5, 0.02);
+
+    auto folder = temp.getChildFile ("RouteStems");
+    folder.deleteRecursively();
+    juce::StringArray log;
+    CHECK (StemsIO::exportStems (p, engine, folder, {}, log));
+    CHECK (folder.getChildFile ("02 Wedge.wav").existsAsFile() && folder.getChildFile ("03 Mono.wav").existsAsFile());
+
+    // Routes and output strip settings survive save and load.
+    auto file = temp.getChildFile ("Routes").getChildFile ("Routes.thinkin");
+    CHECK (ProjectFile::save (p, file, false, error));
+    Project q;
+    CHECK (ProjectFile::load (q, file, error));
+    CHECK (q.tracks.size() == 4);
+    if (q.tracks.size() == 4)
+        CHECK (q.tracks[1]->output.label() == "Output 3-4" && q.tracks[2]->output.label() == "Output 7"
+               && q.tracks[3]->output.kind == OutputRoute::Kind::none);
+    CHECK (q.clickOutput.label() == "Output 10");
+    CHECK_NEAR (q.outputStrip (OutputRoute::device (2, true)).volumeDb, -6.0, 1e-6);
+}
+
 int main (int argc, char** argv)
 {
     juce::ignoreUnused (argc, argv);
@@ -389,6 +503,7 @@ int main (int argc, char** argv)
     testMidiRoundTrip (temp);
     testProjectFile (temp);
     testStemsRoundTrip (temp);
+    testOutputRouting (temp);
     testLogicPackage();
     testAaf (temp);
 

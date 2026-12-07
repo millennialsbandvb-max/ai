@@ -46,6 +46,7 @@ public:
     void showBottomPane (BottomPane);
     void showInspector (bool);
     void selectFirstMidiRegion();
+    void routeDemoToOutputs();   // sends demo tracks to interface outputs (screenshots)
 
 private:
     class Divider;

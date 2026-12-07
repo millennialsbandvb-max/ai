@@ -5,7 +5,8 @@
 namespace thinkin
 {
 
-// The mixer: one channel strip per track, Stereo Out on the right.
+// The mixer: one channel strip per track, then the output channel strips the
+// tracks are routed to ("Output 3-4"...), Stereo Out on the right.
 class Mixer : public juce::Component, private Project::Listener
 {
 public:
@@ -23,6 +24,7 @@ private:
     juce::Viewport viewport;
     juce::Component strips;
     juce::OwnedArray<ChannelStrip> channelStrips;
+    juce::OwnedArray<ChannelStrip> outputStrips;
     std::unique_ptr<ChannelStrip> master;
 };
 

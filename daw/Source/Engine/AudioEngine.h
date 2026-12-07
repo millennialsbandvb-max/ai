@@ -5,6 +5,7 @@
 #include "PluginHost.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <array>
 
 namespace thinkin
 {
@@ -104,6 +105,7 @@ private:
             bool instrument = false;
             int inputChannel = 0;
             bool stereoInput = false;
+            OutputRoute output;
             std::vector<Clip> clips;
             std::vector<Event> events;   // sorted by time
             juce::AudioBuffer<float> scratch;
@@ -116,6 +118,9 @@ private:
         juce::int64 cycleStart = 0, cycleEnd = 0;
         bool cycle = false;
         std::vector<std::unique_ptr<TrackState>> tracks;
+        struct OutputState { OutputRoute route; std::shared_ptr<TrackLive> live; };
+        std::vector<OutputState> outputs;   // output channel strips in use
+        OutputRoute clickOutput;
         juce::MidiBuffer emptyMidi;
     };
 
@@ -138,6 +143,7 @@ private:
         bool liveInput = false;
         const float* const* inputs = nullptr;
         int numInputs = 0;
+        const std::array<int, 128>* inputIndex = nullptr;   // device channel -> inputs[] index
         juce::MidiBuffer* liveMidi = nullptr;
         TrackLive* thruTarget = nullptr;
         bool anyArmedInstrument = false;
@@ -156,7 +162,13 @@ private:
     // Logic-style: every input of a newly chosen interface is switched on, so
     // all 18 inputs of an X18 (say) appear in the channel strips' input menus.
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
-    void enableAllInputsIfNewDevice();
+    void enableAllChannelsIfNewDevice();
+    // Device channel -> index in the callback's channel arrays (only active
+    // channels are passed), or -1. Filled when the device starts.
+    std::array<int, 128> inputIndex {}, outputIndex {};
+    int numDeviceOutputs = 0;
+    static void addToDestination (juce::AudioBuffer<float>& out, const OutputRoute&, const juce::AudioBuffer<float>& src,
+                                  int srcLeft, int srcRight, int srcStart, int outOffset, int num, float lg, float rg);
     juce::String lastDeviceKey;
 
     void renderMetronome (const Snapshot&, juce::int64 pos, int num, int outOffset, juce::AudioBuffer<float>& out);

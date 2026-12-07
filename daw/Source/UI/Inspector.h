@@ -6,7 +6,8 @@ namespace thinkin
 {
 
 // Left-hand panel: region parameters on top, then the selected track's
-// channel strip next to the Stereo Out strip, as in Logic's inspector.
+// channel strip next to the strip it plays into (Stereo Out, or an output
+// strip such as "Output 3-4"), as in Logic's inspector.
 class Inspector : public juce::Component, private Project::Listener, private juce::ChangeListener
 {
 public:
@@ -27,6 +28,7 @@ private:
     EditorContext& ctx;
     juce::String shownTrackId, shownRegionId;
     std::unique_ptr<ChannelStrip> trackStrip, masterStrip;
+    juce::String shownDestination;   // label of the right-hand strip: the track's output, as in Logic
 
     juce::Label regionTitle, trackTitle;
     juce::ToggleButton muteToggle { "Mute" };

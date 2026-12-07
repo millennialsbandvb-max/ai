@@ -74,6 +74,8 @@ public:
             window->setSize (1600, 1000);
             if (args.contains ("--exercise"))
                 exerciseCommands();
+            if (args.contains ("--routes"))
+                window->main->routeDemoToOutputs();
             startTimer (2500);   // let waveforms load
             return;
         }

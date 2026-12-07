@@ -85,8 +85,9 @@ pull audio off a Mac project, not as a full transfer.
   drag-and-drop of audio, MIDI, AAF files and folders; undo and redo.
 - **Inspector**: region gain, fades and quantize, plus the selected track's
   channel strip next to Stereo Out.
-- **Mixer**: input or instrument slot, six audio effect slots, pan, fader with
-  meters, mute, solo, record and input monitoring.
+- **Mixer**: input or instrument slot, six audio effect slots, output slot
+  (Stereo Out or any mono or stereo interface output, with output channel
+  strips), pan, fader with meters, mute, solo, record and input monitoring.
 - **Piano roll**: draw, move, resize, delete and transpose notes, set velocity,
   quantize, and click the keyboard to hear notes.
 - **Audio engine**: playback with cycle, metronome, audio recording to
@@ -113,6 +114,17 @@ of a USB mixer. To record every channel:
    **ASIO** and pick the interface. All of its inputs are switched on.
 3. On each audio track, choose the input in the channel strip's input menu
    (Input 1 to Input 18, or a stereo pair).
+
+**Sending tracks to other outputs** (monitor mixes, in-ears, playing tracks
+live) works as in Logic. Click the **Output** slot of a channel strip and
+choose *Stereo Out*, *No Output*, or *Output* > a mono output (Output 1 to 18)
+or a stereo pair (Output 3-4 and up). Output 1-2 is the Stereo Out. Every
+output in use gets its own channel strip ("Output 3-4", "Output 5") next to
+the Stereo Out in the Mixer, with a fader, balance and mute, and the
+inspector shows the selected track next to the strip it plays into.
+Right-click the metronome button to send the click to its own output.
+A bounce contains the Stereo Out only, as in Logic; *Export All Tracks*
+still exports every track.
 
 ## Key commands
 

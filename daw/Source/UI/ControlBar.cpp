@@ -1,5 +1,6 @@
 #include "ControlBar.h"
 #include "CommandIDs.h"
+#include "ChannelStrip.h"
 #include "../IO/MidiIO.h"
 
 namespace thinkin
@@ -187,6 +188,16 @@ ControlBar::ControlBar (EditorContext& c, juce::ApplicationCommandManager& cm)
     bind (recordButton, CommandIDs::record);
     bind (cycleButton, CommandIDs::toggleCycle);
     bind (metroButton, CommandIDs::toggleMetronome);
+    metroButton.setTooltip ("Metronome (K). Right-click to choose the click's output.");
+    metroButton.onRightClick = [this]
+    {
+        ChannelStrip::showOutputMenu (ctx, metroButton.getScreenBounds(), ctx.project.clickOutput,
+                                      [this] (const OutputRoute& r)
+        {
+            ctx.project.clickOutput = r;
+            ctx.project.changed (true);
+        });
+    };
 
     lcd = std::make_unique<Lcd> (ctx);
     addAndMakeVisible (*lcd);

@@ -183,6 +183,21 @@ public:
         setTooltip (name);
     }
 
+    // Right-click (or Ctrl-click) opens a settings menu instead of clicking.
+    std::function<void()> onRightClick;
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (onRightClick && e.mods.isPopupMenu())
+            onRightClick();
+        else
+            Button::mouseDown (e);
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! (onRightClick && e.mods.isPopupMenu()))
+            Button::mouseUp (e);
+    }
+
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {
         auto r = getLocalBounds().toFloat().reduced (1.0f);
