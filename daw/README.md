@@ -1,0 +1,150 @@
+# Cadence: a Logic-style DAW for Windows
+
+Cadence is a music production app for PC laid out the way Logic users expect:
+control bar and LCD on top, inspector on the left, track headers and regions in
+the middle, and the mixer or piano roll at the bottom. The key commands are
+Logic's, with Ctrl in place of Cmd. Projects move between Cadence and Logic
+through formats both programs read and write.
+
+![Tracks area](docs/arrange.png)
+
+| Mixer (X) | Piano Roll (P) |
+| --- | --- |
+| ![Mixer](docs/mixer.png) | ![Piano roll](docs/piano-roll.png) |
+
+## Getting it on your PC
+
+Every push that changes `daw/` builds Windows x64 on GitHub Actions
+("Build Cadence DAW" workflow). Download **Cadence-Windows-x64** from the run's
+artifacts, unzip it, and run `Cadence.exe`. It is a single file with no installer.
+
+Building yourself (Visual Studio 2022 with C++, CMake 3.22+, Git):
+
+```
+cmake -S daw -B build -A x64
+cmake --build build --config Release
+build\CadenceDAW_artefacts\Release\Cadence.exe
+```
+
+CMake downloads JUCE 8.0.4 and LibAAF. The same steps work on Linux and macOS.
+
+## Moving projects between Logic and Cadence
+
+Logic's own `.logicx` format is private and undocumented, and it changes between
+Logic versions. No other program can open it reliably. Cadence therefore moves
+projects through the formats Logic already imports and exports:
+
+| What | Logic → Cadence | Cadence → Logic |
+| --- | --- | --- |
+| Audio tracks | Export All Tracks as Audio Files → **Import > Logic Export Folder** | **Export > All Tracks as Audio Files** → drag into Logic at bar 1 |
+| MIDI / instrument parts | Export Selection as MIDI File (same folder) | Written into the same export folder as one `.mid` |
+| Tempo, signature, key, markers | From the MIDI file | In the MIDI file and `Project Info.txt` |
+| Audio edits: region positions, trims, fades, clip gain, volume, pan | Export Project as AAF File → **Import > AAF File** | not yet (see below) |
+| A `.logicx` copied from the Mac | **Import > Logic Project Package** (experimental) | – |
+
+**Logic → Cadence, step by step**
+
+1. In Logic: *File > Export > All Tracks as Audio Files*. Choose WAV, 24-bit,
+   and a new folder.
+2. Select the MIDI regions, then *File > Export > Selection as MIDI File* into
+   the same folder.
+3. Copy the folder to the PC. In Cadence: *File > Import > Logic Export Folder*.
+   Tempo, time signature and key come from the MIDI file, and every audio track
+   starts at bar 1.
+
+For a session with edited audio, use *File > Export > Project as AAF File* in
+Logic instead and *File > Import > AAF File* in Cadence. Clips keep their
+positions, trims, fades and gain, and tracks keep their volume and pan.
+Embedded audio is extracted into the project's `Audio Files` folder.
+
+**Cadence → Logic, step by step**
+
+1. *File > Export > All Tracks as Audio Files* (Shift+Ctrl+E). Every track,
+   instruments included, becomes a WAV that starts at bar 1. The folder also
+   gets one MIDI file with the instrument parts and a `Project Info.txt` with
+   the tempo, signature and key.
+2. In Logic: make a project at that tempo, drag all the WAV files into the
+   Tracks area at bar 1, and use *File > Import > MIDI File* for the instrument
+   parts.
+
+**About the `.logicx` import.** It reads the tempo, signature, key and sample
+rate from `MetaData.plist`, and the audio recorded into the package
+(`Media/Audio Files`). Files are grouped into tracks by Logic's
+`Name#01.wav` naming and placed by their record time stamps. MIDI, edits,
+plugins and the mix live in Logic's binary `ProjectData` file, which this does
+not read. The test fixture for this import was built to match the expected
+package layout, not taken from a real Logic project. Treat it as a quick way to
+pull audio off a Mac project, not as a full transfer.
+
+## What is in this version
+
+- **Tracks area**: audio and software-instrument tracks; regions with waveforms
+  and note overviews; move (Alt to copy, between tracks too), trim either edge,
+  split, repeat, mute, delete; snap to bar, beat, 1/8, 1/16 or off; pointer,
+  pencil, scissors and eraser tools; cycle range and markers in the ruler;
+  drag-and-drop of audio, MIDI, AAF files and folders; undo and redo.
+- **Inspector**: region gain, fades and quantize, plus the selected track's
+  channel strip next to Stereo Out.
+- **Mixer**: input or instrument slot, six audio effect slots, pan, fader with
+  meters, mute, solo, record and input monitoring.
+- **Piano roll**: draw, move, resize, delete and transpose notes, set velocity,
+  quantize, and click the keyboard to hear notes.
+- **Audio engine**: playback with cycle, metronome, audio recording to
+  24-bit WAV (in `Audio Files`, named `Track#01.wav` like Logic, with latency
+  compensation), MIDI recording from any MIDI input, and input monitoring.
+  Audio runs through WASAPI or DirectSound.
+- **Instruments and effects**: a built-in polyphonic synth, and VST3 instruments
+  and effects (*Settings > Plug-in Manager* scans for them). Plugin state is
+  saved with the project.
+- **Projects**: saved as `<Name>/<Name>.cadproj` (JSON) with an `Audio Files`
+  folder. Audio dropped in from elsewhere is copied into it on save.
+- **Bounce**: mix to a 24-bit WAV (Ctrl+B).
+
+## Key commands
+
+| Key | Action | Key | Action |
+| --- | --- | --- | --- |
+| Space | Play / Stop | R | Record |
+| C | Cycle | K | Metronome |
+| Return | Go to beginning | , / . | Back / forward one bar |
+| I | Inspector | X | Mixer |
+| P | Piano Roll | Esc | Pointer tool |
+| M / S | Mute / Solo track | Alt+R | Record-enable track |
+| Ctrl+T | Split at playhead | Ctrl+R | Repeat regions |
+| Ctrl+M | Mute regions | Ctrl+U | Cycle to selection |
+| Ctrl+Alt+A | New audio track | Ctrl+Alt+S | New instrument track |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / Redo | Ctrl+B | Bounce |
+| Shift+Ctrl+E | Export all tracks | Shift+Ctrl+I | Import audio |
+
+## Not done yet
+
+- **AAF export** (Cadence → Logic with edits intact). Stems plus MIDI carry
+  everything across today, but each track arrives as one long file rather
+  than separate regions.
+- **ASIO**. JUCE supports it, but the Steinberg ASIO SDK has to be added to
+  the build. WASAPI in low-latency mode works without it.
+- Automation, tempo changes within a song, flex time, sends and buses, a
+  loop and sample browser, and Logic's built-in instruments and effects.
+- Audio files are loaded into memory, so very long projects use a lot of RAM.
+- The app has been built and run on Linux here. The Windows build is made by
+  CI, but this version has not yet been tried by hand on a Windows machine
+  with real audio hardware.
+
+## Tests
+
+`CadenceTests` (built alongside the app) checks the parts that need no screen:
+undo, project save and load (plugin state included), MIDI round trips, stem
+export and re-import, mix bounce, the plist reader, the `.logicx` reader
+against a fixture, and AAF import against LibAAF's sample files (clip positions
+compared with LibAAF's expected output). The app also has a screenshot mode used
+by CI: `Cadence --screenshot out.png --view mixer` (add `--exercise` to run the
+editing commands on a demo song first).
+
+## Licences
+
+Cadence is built on [JUCE](https://juce.com) (AGPLv3 or a commercial licence)
+and [LibAAF](https://github.com/agfline/LibAAF) (GPL-2.0-or-later). If you
+distribute Cadence builds, the AGPLv3 applies unless you hold a JUCE commercial
+licence. Build with `-DCADENCE_WITH_AAF=OFF` to leave LibAAF out.
+"Logic" and "Logic Pro" are trademarks of Apple Inc. Cadence is not affiliated
+with Apple.

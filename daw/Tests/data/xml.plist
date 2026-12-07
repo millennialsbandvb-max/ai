@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Blob</key>
+	<data>
+	AQI=
+	</data>
+	<key>Count</key>
+	<integer>3</integer>
+	<key>List</key>
+	<array>
+		<integer>1</integer>
+		<string>two</string>
+		<dict>
+			<key>k</key>
+			<string>v</string>
+		</dict>
+	</array>
+	<key>Name</key>
+	<string>Test</string>
+	<key>On</key>
+	<true/>
+	<key>Ratio</key>
+	<real>0.5</real>
+</dict>
+</plist>

@@ -1,0 +1,56 @@
+name: Build Cadence DAW
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'daw/**'
+      - '.github/workflows/build-cadence.yml'
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S daw -B build -A x64
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Run tests
+        run: build\CadenceTests_artefacts\Release\CadenceTests.exe
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item build\CadenceDAW_artefacts\Release\Cadence.exe package\
+          Copy-Item daw\README.md package\README.md
+          Compress-Archive -Path package\* -DestinationPath Cadence-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cadence-Windows-x64
+          path: Cadence-Windows-x64.zip
+
+  linux-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxext-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev xvfb
+      - name: Configure
+        run: cmake -S daw -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build
+      - name: Run tests
+        run: build/CadenceTests_artefacts/Release/CadenceTests
+      - name: Exercise the UI and take screenshots
+        run: |
+          for v in arrange mixer pianoroll; do
+            xvfb-run -a -s "-screen 0 1700x1100x24" build/CadenceDAW_artefacts/Release/Cadence --screenshot shot-$v.png --view $v
+          done
+          xvfb-run -a -s "-screen 0 1700x1100x24" build/CadenceDAW_artefacts/Release/Cadence --screenshot shot-exercise.png --exercise
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cadence-screenshots
+          path: shot-*.png
