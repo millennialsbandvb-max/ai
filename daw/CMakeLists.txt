@@ -60,7 +60,8 @@ set(THINKIN_CORE_SOURCES
     Source/IO/StemsIO.cpp
     Source/IO/AafImport.cpp
     Source/IO/LogicPackageImport.cpp
-    Source/IO/Plist.cpp)
+    Source/IO/Plist.cpp
+    Source/Engine/SecondDevice.cpp)
 
 set(THINKIN_JUCE_MODULES
     juce::juce_audio_utils

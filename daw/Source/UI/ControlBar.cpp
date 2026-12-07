@@ -194,9 +194,9 @@ ControlBar::ControlBar (EditorContext& c, juce::ApplicationCommandManager& cm)
         ChannelStrip::showOutputMenu (ctx, metroButton.getScreenBounds(), ctx.project.clickOutput,
                                       [this] (const OutputRoute& r)
         {
-            ctx.project.clickOutput = r;
+            ctx.project.clickOutput = r.kind == OutputRoute::Kind::bus ? OutputRoute::stereoOut() : r;
             ctx.project.changed (true);
-        });
+        }, Project::numBuses);
     };
 
     lcd = std::make_unique<Lcd> (ctx);

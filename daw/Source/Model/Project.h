@@ -58,6 +58,8 @@ struct TrackLive
     std::atomic<bool> armed { false };
     std::atomic<bool> monitor { false };
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f };
+    std::atomic<float> sendGain[8] {};        // 0 when the send is empty or muted
+    std::atomic<bool> sendPre[8] {};
 };
 
 //==============================================================================
@@ -66,20 +68,27 @@ struct TrackLive
 // to those interface outputs through an output channel strip.
 struct OutputRoute
 {
-    enum class Kind { stereoOut, device, none };
+    // device: an output of the main interface. bus: Logic's Bus N, which an Aux
+    // channel strip picks up. second: an output of the second device (built-in
+    // headphones, say) that plays alongside the main interface.
+    enum class Kind { stereoOut, device, none, bus, second };
     Kind kind = Kind::stereoOut;
-    int first = 0;          // device output channel, 0-based (kind == device)
+    int first = 0;          // 0-based output channel (device, second) or bus number - 1 (bus)
     bool stereo = true;
 
     static OutputRoute stereoOut()                 { return {}; }
     static OutputRoute none()                      { return { Kind::none, 0, true }; }
     static OutputRoute device (int first, bool st) { return { Kind::device, first, st }; }
+    static OutputRoute bus (int index)             { return { Kind::bus, index, true }; }
+    static OutputRoute second (int first, bool st) { return { Kind::second, first, st }; }
 
-    juce::String label() const;                    // "Stereo Out", "Output 3-4", "Output 5", "No Output"
+    bool hasStrip() const { return kind == Kind::device || kind == Kind::second; }   // gets an output channel strip
+    juce::String label() const;  // "Stereo Out", "Output 3-4", "Output 5", "Bus 2", "Device 2: Output 1-2", "No Output"
     static OutputRoute fromLabel (const juce::String&);
     bool operator== (const OutputRoute& o) const
     {
-        return kind == o.kind && (kind != Kind::device || (first == o.first && stereo == o.stereo));
+        return kind == o.kind && (kind == Kind::stereoOut || kind == Kind::none
+                                  || (first == o.first && (kind == Kind::bus || stereo == o.stereo)));
     }
     bool operator!= (const OutputRoute& o) const { return ! operator== (o); }
 };
@@ -117,9 +126,24 @@ struct TrackProcessors
 };
 
 //==============================================================================
+// A send (Logic's Sends slots): a copy of the channel to a bus, before or
+// after the fader.
+struct Send
+{
+    int bus = -1;            // 0-based bus, -1 = empty
+    float levelDb = 0.0f;
+    bool pre = false;        // pre fader (and pre pan); otherwise post pan
+    bool mute = false;
+    bool isEmpty() const { return bus < 0; }
+};
+
+//==============================================================================
+// Audio and instrument tracks, and Aux channel strips (which have no regions
+// and take their input from a bus).
 struct Track
 {
-    enum class Type { audio, instrument };
+    enum class Type { audio, instrument, aux };
+    static constexpr int numSends = 8;
 
     juce::String id;
     Type type = Type::audio;
@@ -131,6 +155,8 @@ struct Track
     int inputChannel = 0;        // first device input channel used for recording
     bool stereoInput = false;
     OutputRoute output;
+    int inputBus = 0;            // aux: 0-based bus it takes its input from
+    Send sends[numSends];
     std::vector<Region> regions;
 
     std::shared_ptr<TrackLive> live = std::make_shared<TrackLive>();
@@ -180,8 +206,12 @@ public:
     OutputStrip& outputStrip (const OutputRoute&);
     // Device outputs some track (or the click) is routed to, in channel order.
     std::vector<OutputRoute> usedOutputs() const;
+    // Second output device (e.g. built-in headphones) playing alongside the main
+    // interface. Its Output 1-2 can also carry a copy of the Stereo Out.
+    bool stereoOutToSecond = false;
 
     std::vector<std::unique_ptr<Track>> tracks;
+    std::vector<std::unique_ptr<Track>> auxes;   // Aux channel strips, in the order they were made
 
     // Folder the project lives in ("<folder>/<name>.thinkin").
     juce::File projectFile;
@@ -198,7 +228,16 @@ public:
     // ---- tracks and regions
     Track& addTrack (Track::Type type, const juce::String& name = {});
     void removeTrack (const juce::String& trackId);
-    Track* findTrack (const juce::String& trackId);
+    Track* findTrack (const juce::String& trackId);       // tracks and auxes
+    // Aux channel strips. Picking a bus in a send or output makes one, as in Logic.
+    Track& addAux (int bus);
+    Track* findAuxForBus (int bus);
+    void ensureAuxForBus (int bus);
+    void removeAux (const juce::String& auxId);
+    // Logic removes an Aux it made for a bus once nothing sends or outputs to that bus.
+    void removeUnusedAuxes();
+    bool isBusUsed (int bus) const;
+    static constexpr int numBuses = 64;
     int indexOf (const Track* t) const;
     Region* findRegion (const juce::String& regionId, Track** owner = nullptr);
     void clear();

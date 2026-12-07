@@ -24,8 +24,11 @@ public:
 
     // Logic's Output menu: No Output, Stereo Out, and every interface output
     // as mono channels and stereo pairs.
+    // lowestBus: an Aux may only feed buses above its own input bus.
     static void showOutputMenu (EditorContext&, juce::Rectangle<int> screenArea, const OutputRoute& current,
-                                std::function<void (const OutputRoute&)> onChosen);
+                                std::function<void (const OutputRoute&)> onChosen, int lowestBus = 0);
+    // The Bus submenu shared by outputs, sends and aux inputs: "Bus 3 → Aux 2".
+    static juce::PopupMenu busMenu (EditorContext&, int firstItemId, int current, int lowestBus);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -35,6 +38,7 @@ public:
 
 private:
     class SlotButton;
+    class SendSlot;
     class Meter;
 
     void timerCallback() override;
@@ -42,6 +46,10 @@ private:
     void showSlotMenu (int slotIndex, juce::Component& target);
     void loadIntoSlot (int slotIndex, const juce::String& builtinId, const juce::PluginDescription& desc);
     void updateInputBox();
+    void showSendMenu (int sendIndex, juce::Component& target);
+    void showAuxInputMenu();
+    void showMasterOutputMenu();
+    int visibleSendCount();
     void init();
     OutputStrip* outStrip() { return outputStripMode ? &ctx.project.outputStrip (route) : nullptr; }
 
@@ -53,12 +61,14 @@ private:
 
     std::unique_ptr<SlotButton> instrumentSlot;
     juce::OwnedArray<SlotButton> insertSlots;
+    juce::OwnedArray<SendSlot> sendSlots;
     juce::ComboBox inputBox;
     juce::Slider pan, fader;
     juce::Label dbLabel, nameLabel;
     juce::TextButton muteB { "M" }, soloB { "S" }, recB { "R" }, inB { "I" };
     std::unique_ptr<Meter> meter;
-    int outputY = 0, fxLabelY = 0;
+    int outputY = 0, fxLabelY = 0, sendsLabelY = -100;
+    juce::Rectangle<int> inputArea;   // aux: the Bus input slot
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChannelStrip)
 };

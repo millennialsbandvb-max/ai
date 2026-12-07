@@ -85,7 +85,8 @@ pull audio off a Mac project, not as a full transfer.
   drag-and-drop of audio, MIDI, AAF files and folders; undo and redo.
 - **Inspector**: region gain, fades and quantize, plus the selected track's
   channel strip next to Stereo Out.
-- **Mixer**: input or instrument slot, six audio effect slots, output slot
+- **Mixer**: input or instrument slot, six audio effect slots, eight sends
+  to 64 buses with Aux channel strips, output slot
   (Stereo Out or any mono or stereo interface output, with output channel
   strips), pan, fader with meters, mute, solo, record and input monitoring.
 - **Piano roll**: draw, move, resize, delete and transpose notes, set velocity,
@@ -126,6 +127,38 @@ Right-click the metronome button to send the click to its own output.
 A bounce contains the Stereo Out only, as in Logic; *Export All Tracks*
 still exports every track.
 
+## Sends, buses and auxes
+
+As in Logic: click an empty **Send** slot on a channel strip and choose a bus
+(*Bus* > *Bus 1*...). thinkin makes an **Aux** channel strip that takes that
+bus as its input, with its own effect slots, sends, output, pan, fader, mute
+and solo. Drag the small knob in the send slot to set the level (Shift for
+fine steps, double-click for 0 dB). The send menu also switches between
+**Pre Fader** and **Post Pan**, and mutes the send. Choosing a bus in a
+channel's **Output** slot sends the whole channel to that aux. Auxes appear
+after the tracks in the Mixer; double-click an aux's name to rename it, and
+click its input slot to change its bus. When nothing sends to a bus any more,
+its aux is removed (undo brings it back). Soloing a track keeps the auxes it
+feeds audible, and soloing an aux keeps its sources audible. An aux can feed
+a higher-numbered bus but not its own or a lower one, so there are no
+feedback loops.
+
+## Headphones on a second device (Realtek next to an X18)
+
+ASIO drives one interface at a time, so to hear thinkin on the computer's own
+headphone jack while recording through an interface:
+
+1. *Settings > Audio Settings*, tab **Device 2 (Headphones)**: choose
+   **Windows Audio** and the Realtek output.
+2. Either click the **Stereo Out** strip's output slot and tick *Also play on
+   Device 2*, for the whole mix, or pick *Device 2* > *Output 1-2* in any
+   channel or aux strip's Output slot (a headphone cue mix from a bus, say).
+
+thinkin keeps the two devices in step by resampling the second one very
+slightly as their clocks drift, so there are no clicks. The second device
+lags the interface by a few milliseconds, which is fine for listening but not
+for monitoring while you play.
+
 ## Key commands
 
 | Key | Action | Key | Action |
@@ -147,7 +180,7 @@ still exports every track.
 - **AAF export** (thinkin → Logic with edits intact). Stems plus MIDI carry
   everything across today, but each track arrives as one long file rather
   than separate regions.
-- Automation, tempo changes within a song, flex time, sends and buses, a
+- Automation, tempo changes within a song, flex time, a
   loop and sample browser, and Logic's built-in instruments and effects.
 - Audio files are loaded into memory, so very long projects use a lot of RAM.
 - The app has been built and run on Linux here. The Windows build is made by

@@ -490,6 +490,203 @@ static void testOutputRouting (const juce::File& temp)
     CHECK_NEAR (q.outputStrip (OutputRoute::device (2, true)).volumeDb, -6.0, 1e-6);
 }
 
+static void testSendsAndBuses (const juce::File& temp)
+{
+    std::cout << "Sends, buses and auxes\n";
+    CHECK (OutputRoute::fromLabel ("Bus 3") == OutputRoute::bus (2));
+    CHECK (OutputRoute::fromLabel ("Device 2: Output 1-2") == OutputRoute::second (0, true));
+    CHECK (OutputRoute::fromLabel ("Device 2: Output 3") == OutputRoute::second (2, false));
+    CHECK (OutputRoute::second (2, true).label() == "Device 2: Output 3-4");
+
+    Project p;
+    PluginHost host;
+    AudioEngine engine (p, host);
+    p.bpm = 120.0;
+    auto src = writeSine (temp.getChildFile ("bus-src.wav"), 2.0, 200.0);
+    auto addAudio = [&] (const juce::String& name) -> Track&
+    {
+        auto& t = p.addTrack (Track::Type::audio, name);
+        Region r; r.id = Project::newId(); r.kind = Region::Kind::audio; r.audioFile = src;
+        r.startBeat = 0.0; r.lengthBeats = 4.0;
+        t.regions.push_back (r);
+        return t;
+    };
+    auto bounce = [&] (const juce::String& name)
+    {
+        auto f = temp.getChildFile (name + ".wav");
+        juce::String err;
+        StemsIO::bounceMix (p, engine, f, 24, err);
+        return peakOf (f);
+    };
+
+    // A post-pan send at -6 dB to Bus 1 makes "Aux 1", which plays into the Stereo Out.
+    auto& vox = addAudio ("Vox");
+    vox.sends[0].bus = 0;
+    vox.sends[0].levelDb = -6.0f;
+    p.ensureAuxForBus (0);
+    p.changed();
+    CHECK (p.auxes.size() == 1 && p.auxes[0]->name == "Aux 1" && p.auxes[0]->inputBus == 0);
+    CHECK_NEAR (bounce ("send-post"), 0.5 * (1.0 + 0.501), 0.02);
+
+    // Post-pan sends follow the fader; pre-fader sends do not.
+    vox.volumeDb = -96.0f;
+    p.changed (false);
+    CHECK (bounce ("send-post-muted-fader") < 1e-4f);
+    vox.sends[0].pre = true;
+    p.changed (false);
+    CHECK_NEAR (bounce ("send-pre"), 0.5 * 0.501, 0.02);
+    vox.volumeDb = 0.0f;
+    vox.sends[0].pre = false;
+
+    // Muted send, and the aux fader.
+    vox.sends[0].mute = true;
+    p.changed (false);
+    CHECK_NEAR (bounce ("send-muted"), 0.5, 0.02);
+    vox.sends[0].mute = false;
+    p.auxes[0]->volumeDb = -96.0f;
+    p.changed (false);
+    CHECK_NEAR (bounce ("aux-down"), 0.5, 0.02);
+    p.auxes[0]->volumeDb = 0.0f;
+
+    // A track whose output is a bus is heard only through that bus's aux.
+    auto& gtr = addAudio ("Gtr");
+    gtr.output = OutputRoute::bus (3);
+    p.ensureAuxForBus (3);
+    p.changed();
+    CHECK (p.auxes.size() == 2);
+    vox.mute = true;
+    p.changed (false);
+    CHECK_NEAR (bounce ("output-bus"), 0.5, 0.02);
+    p.auxes[1]->mute = true;
+    p.changed (false);
+    CHECK (bounce ("output-bus-aux-muted") < 1e-4f);
+    p.auxes[1]->mute = false;
+    vox.mute = false;
+
+    // Aux 1 may feed a higher bus (Bus 4), not its own or a lower one.
+    p.auxes[0]->output = OutputRoute::bus (3);
+    p.changed();
+    gtr.mute = true;
+    p.changed (false);
+    CHECK_NEAR (bounce ("aux-chain"), 0.5 * 1.501, 0.02);   // vox dry + vox via Aux 1 -> Bus 4 -> Aux 2
+    p.auxes[0]->output = OutputRoute::bus (0);              // its own bus: ignored (no feedback)
+    p.changed();
+    CHECK_NEAR (bounce ("aux-feedback"), 0.5, 0.02);
+    p.auxes[0]->output = OutputRoute::stereoOut();
+    gtr.mute = false;
+
+    // Implicit solo: soloing Vox keeps Aux 1 (which it feeds) audible and silences Gtr.
+    vox.solo = true;
+    p.changed (false);
+    CHECK_NEAR (bounce ("solo"), 0.5 * 1.501, 0.02);
+    vox.solo = false;
+    // Soloing Aux 2 keeps Gtr (which feeds it) and silences Vox.
+    p.auxes[1]->solo = true;
+    p.changed (false);
+    CHECK_NEAR (bounce ("solo-aux"), 0.5, 0.02);
+    p.auxes[1]->solo = false;
+    p.changed (false);
+
+    // Stems are dry: no sends, no auxes.
+    auto folder = temp.getChildFile ("BusStems");
+    folder.deleteRecursively();
+    juce::StringArray log;
+    CHECK (StemsIO::exportStems (p, engine, folder, {}, log));
+    CHECK_NEAR (peakOf (folder.getChildFile ("01 Vox.wav")), 0.5, 0.02);
+    CHECK_NEAR (peakOf (folder.getChildFile ("02 Gtr.wav")), 0.5, 0.02);
+
+    // Save and load keep auxes, sends and names.
+    p.auxes[0]->name = "Verb";
+    vox.sends[0].levelDb = -3.5f;
+    vox.sends[0].pre = true;
+    auto file = temp.getChildFile ("Buses").getChildFile ("Buses.thinkin");
+    juce::String error;
+    CHECK (ProjectFile::save (p, file, false, error));
+    Project q;
+    CHECK (ProjectFile::load (q, file, error));
+    CHECK (q.auxes.size() == 2);
+    if (q.auxes.size() == 2 && q.tracks.size() == 2)
+    {
+        CHECK (q.auxes[0]->name == "Verb" && q.auxes[0]->inputBus == 0 && q.auxes[1]->inputBus == 3);
+        CHECK (q.tracks[0]->sends[0].bus == 0 && q.tracks[0]->sends[0].pre);
+        CHECK_NEAR (q.tracks[0]->sends[0].levelDb, -3.5, 1e-6);
+        CHECK (q.tracks[1]->output == OutputRoute::bus (3));
+        CHECK (q.findTrack (q.auxes[0]->id) == q.auxes[0].get());
+    }
+
+    // Removing the last send removes the aux it made (undo brings it back).
+    p.beginEdit ("Remove Send");
+    vox.sends[0] = {};
+    p.removeUnusedAuxes();
+    p.changed();
+    CHECK (p.auxes.size() == 1 && p.auxes[0]->inputBus == 3);
+    CHECK (p.undo());
+    CHECK (p.auxes.size() == 2 && p.tracks[0]->sends[0].bus == 0);
+}
+
+static void testDriftFifo()
+{
+    std::cout << "Second device clock drift\n";
+    // Writer: an interface at 48 kHz, 256-sample blocks. Reader: built-in
+    // headphones at a nominal 44.1 kHz whose clock runs 0.1 % fast, 441-sample blocks.
+    DriftFifo fifo;
+    fifo.setWriterRate (48000.0);
+    fifo.setReaderRate (44100.0);
+    fifo.setBlockSizes (256, 441);
+
+    const double writerPeriod = 256.0 / 48000.0;
+    const double readerPeriod = 441.0 / (44100.0 * 1.001);
+    double tw = 0.0, tr = 0.0, phase = 0.0;
+    const double freq = 500.0;
+    juce::AudioBuffer<float> wbuf (2, 256), rbuf (2, 441);
+    std::vector<float> outL;
+    int minFill = 1 << 30, maxFill = 0;
+    const double seconds = 30.0;
+    while (tw < seconds || tr < seconds)
+    {
+        if (tw <= tr)
+        {
+            for (int i = 0; i < 256; ++i)
+            {
+                const float v = 0.5f * (float) std::sin (phase);
+                wbuf.setSample (0, i, v);
+                wbuf.setSample (1, i, v);
+                phase += juce::MathConstants<double>::twoPi * freq / 48000.0;
+            }
+            fifo.write (wbuf.getArrayOfReadPointers(), 2, 256);
+            tw += writerPeriod;
+        }
+        else
+        {
+            fifo.read (rbuf.getArrayOfWritePointers(), 2, 441);
+            outL.insert (outL.end(), rbuf.getReadPointer (0), rbuf.getReadPointer (0) + 441);
+            if (tr > 10.0)
+            {
+                minFill = juce::jmin (minFill, fifo.getNumReady());
+                maxFill = juce::jmax (maxFill, fifo.getNumReady());
+            }
+            tr += readerPeriod;
+        }
+    }
+    std::cout << "    fill after settling: " << minFill << ".." << maxFill << " (target " << fifo.getTargetFill()
+              << "), underruns " << fifo.getUnderruns() << "\n";
+    CHECK (fifo.getUnderruns() == 0);
+    CHECK (minFill > 0 && maxFill < 3 * fifo.getTargetFill());
+
+    // After the start-up fill, the signal is continuous: no jumps bigger than
+    // a 500 Hz sine can make between two samples at 44.1 kHz.
+    const size_t start = 44100;   // skip the first second
+    float maxStep = 0.0f, peak = 0.0f;
+    for (size_t i = start + 1; i < outL.size(); ++i)
+    {
+        maxStep = juce::jmax (maxStep, std::abs (outL[i] - outL[i - 1]));
+        peak = juce::jmax (peak, std::abs (outL[i]));
+    }
+    const float expectedStep = (float) (0.5 * juce::MathConstants<double>::twoPi * freq / 44100.0);
+    CHECK (maxStep < expectedStep * 1.1f);
+    CHECK_NEAR (peak, 0.5, 0.01);
+}
+
 int main (int argc, char** argv)
 {
     juce::ignoreUnused (argc, argv);
@@ -504,6 +701,8 @@ int main (int argc, char** argv)
     testProjectFile (temp);
     testStemsRoundTrip (temp);
     testOutputRouting (temp);
+    testSendsAndBuses (temp);
+    testDriftFifo();
     testLogicPackage();
     testAaf (temp);
 

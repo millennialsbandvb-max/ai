@@ -163,6 +163,7 @@ public:
     std::function<void()> openPianoRoll;
     std::function<void (const juce::String&)> showMessage;
     std::function<void()> scanPlugins;
+    std::function<void()> showAudioSettings;
     // Imports dropped or chosen files; target may be null (new tracks).
     std::function<void (const juce::StringArray& files, double atBeat, Track* target)> importFiles;
 

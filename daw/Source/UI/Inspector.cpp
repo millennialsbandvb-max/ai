@@ -140,12 +140,19 @@ void Inspector::refresh()
     }
     if (trackStrip) trackStrip->refresh();
 
-    const auto dest = t != nullptr && t->output.kind == OutputRoute::Kind::device ? t->output : OutputRoute::stereoOut();
-    if (dest.label() != shownDestination)
+    // Logic's inspector shows where the track goes: an output strip, the Aux
+    // on its bus, or the Stereo Out.
+    auto dest = t != nullptr ? t->output : OutputRoute::stereoOut();
+    Track* destAux = dest.kind == OutputRoute::Kind::bus ? ctx.project.findAuxForBus (dest.first) : nullptr;
+    if (! dest.hasStrip() && destAux == nullptr)
+        dest = OutputRoute::stereoOut();
+    const auto key = destAux != nullptr ? destAux->id : dest.label();
+    if (key != shownDestination)
     {
-        shownDestination = dest.label();
-        masterStrip = dest.kind == OutputRoute::Kind::device ? std::make_unique<ChannelStrip> (ctx, dest)
-                                                             : std::make_unique<ChannelStrip> (ctx, juce::String());
+        shownDestination = key;
+        masterStrip = destAux != nullptr ? std::make_unique<ChannelStrip> (ctx, destAux->id)
+                    : dest.hasStrip()    ? std::make_unique<ChannelStrip> (ctx, dest)
+                                         : std::make_unique<ChannelStrip> (ctx, juce::String());
         addAndMakeVisible (*masterStrip);
         resized();
     }

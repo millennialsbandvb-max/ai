@@ -90,7 +90,10 @@ bool save (Project& project, const juce::File& file, bool copyAudio, juce::Strin
         markers.add (juce::var (mo));
     }
     root->setProperty ("markers", markers);
-    root->setProperty ("tracks", project.arrangementToVar (true)["tracks"]);
+    const auto arrangement = project.arrangementToVar (true);
+    root->setProperty ("tracks", arrangement["tracks"]);
+    root->setProperty ("auxes", arrangement["auxes"]);
+    root->setProperty ("stereoOutToSecond", project.stereoOutToSecond);
 
     const auto json = juce::JSON::toString (juce::var (root), false);
     juce::TemporaryFile temp (file);
@@ -128,11 +131,12 @@ bool load (Project& project, const juce::File& file, juce::String& error)
     project.cycleEnabled = (bool) v["cycle"];
     project.masterVolumeDb = (float) (double) v["masterVolume"];
     project.clickOutput = OutputRoute::fromLabel (v["clickOutput"].toString());
+    project.stereoOutToSecond = (bool) v["stereoOutToSecond"];
     if (auto* strips = v["outputStrips"].getArray())
         for (auto& so : *strips)
         {
             const auto route = OutputRoute::fromLabel (so["output"].toString());
-            if (route.kind != OutputRoute::Kind::device)
+            if (! route.hasStrip())
                 continue;
             auto& strip = project.outputStrip (route);
             strip.volumeDb = (float) (double) so["volume"];
@@ -146,6 +150,7 @@ bool load (Project& project, const juce::File& file, juce::String& error)
 
     auto* tracksHolder = new juce::DynamicObject();
     tracksHolder->setProperty ("tracks", v["tracks"]);
+    tracksHolder->setProperty ("auxes", v["auxes"]);
     project.arrangementFromVar (juce::var (tracksHolder), file.getParentDirectory());
     project.setClean();
     return true;

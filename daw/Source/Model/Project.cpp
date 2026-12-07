@@ -21,6 +21,13 @@ void Track::pushToLive()
     live->solo.store (solo);
     live->armed.store (armed);
     live->monitor.store (monitor);
+    for (int i = 0; i < numSends; ++i)
+    {
+        const auto& snd = sends[i];
+        const bool active = ! snd.isEmpty() && ! snd.mute && snd.levelDb > -96.0f;
+        live->sendGain[i].store (active ? juce::Decibels::decibelsToGain (snd.levelDb) : 0.0f);
+        live->sendPre[i].store (snd.pre);
+    }
 }
 
 void OutputStrip::pushToLive()
@@ -32,14 +39,17 @@ void OutputStrip::pushToLive()
 
 juce::String OutputRoute::label() const
 {
+    const auto out = stereo ? "Output " + juce::String (first + 1) + "-" + juce::String (first + 2)
+                            : "Output " + juce::String (first + 1);
     switch (kind)
     {
         case Kind::stereoOut: return "Stereo Out";
         case Kind::none:      return "No Output";
+        case Kind::bus:       return "Bus " + juce::String (first + 1);
+        case Kind::second:    return "Device 2: " + out;
         case Kind::device:    break;
     }
-    return stereo ? "Output " + juce::String (first + 1) + "-" + juce::String (first + 2)
-                  : "Output " + juce::String (first + 1);
+    return out;
 }
 
 OutputRoute OutputRoute::fromLabel (const juce::String& text)
@@ -47,6 +57,18 @@ OutputRoute OutputRoute::fromLabel (const juce::String& text)
     const auto s = text.trim();
     if (s.equalsIgnoreCase ("No Output"))
         return none();
+    if (s.startsWithIgnoreCase ("Bus "))
+    {
+        const int n = s.substring (4).getIntValue();
+        return n >= 1 && n <= Project::numBuses ? bus (n - 1) : stereoOut();
+    }
+    if (s.startsWithIgnoreCase ("Device 2: "))
+    {
+        auto r = fromLabel (s.substring (10));
+        if (r.kind == Kind::stereoOut && s.containsIgnoreCase ("Output 1-2"))
+            return second (0, true);
+        return r.kind == Kind::device ? second (r.first, r.stereo) : stereoOut();
+    }
     if (! s.startsWithIgnoreCase ("Output "))
         return stereoOut();
     const auto rest = s.fromFirstOccurrenceOf (" ", false, false);
@@ -168,7 +190,95 @@ Track* Project::findTrack (const juce::String& trackId)
     for (auto& t : tracks)
         if (t->id == trackId)
             return t.get();
+    for (auto& a : auxes)
+        if (a->id == trackId)
+            return a.get();
     return nullptr;
+}
+
+Track& Project::addAux (int bus)
+{
+    auto a = std::make_unique<Track>();
+    a->id = newId();
+    a->type = Track::Type::aux;
+    a->inputBus = juce::jlimit (0, numBuses - 1, bus);
+    int n = 1;
+    for (bool taken = true; taken; )
+    {
+        taken = false;
+        for (auto& existing : auxes)
+            if (existing->name == "Aux " + juce::String (n))
+            {
+                taken = true;
+                ++n;
+            }
+    }
+    a->name = "Aux " + juce::String (n);
+    a->colour = juce::Colour (0xff8a8f99);
+    a->pushToLive();
+    auto& ref = *a;
+    auxes.push_back (std::move (a));
+    return ref;
+}
+
+Track* Project::findAuxForBus (int bus)
+{
+    for (auto& a : auxes)
+        if (a->inputBus == bus)
+            return a.get();
+    return nullptr;
+}
+
+void Project::ensureAuxForBus (int bus)
+{
+    if (bus >= 0 && findAuxForBus (bus) == nullptr)
+        addAux (bus);
+}
+
+bool Project::isBusUsed (int bus) const
+{
+    auto feeds = [bus] (const Track& t)
+    {
+        if (t.output.kind == OutputRoute::Kind::bus && t.output.first == bus)
+            return true;
+        for (auto& snd : t.sends)
+            if (snd.bus == bus)
+                return true;
+        return false;
+    };
+    for (auto& t : tracks)
+        if (feeds (*t))
+            return true;
+    for (auto& a : auxes)
+        if (a->inputBus != bus && feeds (*a))
+            return true;
+    return false;
+}
+
+void Project::removeUnusedAuxes()
+{
+    for (bool again = true; again; )
+    {
+        again = false;
+        for (auto& a : auxes)
+            if (! isBusUsed (a->inputBus))
+            {
+                removeAux (a->id);
+                again = true;
+                break;
+            }
+    }
+}
+
+void Project::removeAux (const juce::String& auxId)
+{
+    for (auto it = auxes.begin(); it != auxes.end(); ++it)
+        if ((*it)->id == auxId)
+        {
+            removedTracks[auxId] = std::move (*it);
+            auxes.erase (it);
+            return;
+        }
 }
 
 int Project::indexOf (const Track* t) const
@@ -194,6 +304,7 @@ Region* Project::findRegion (const juce::String& regionId, Track** owner)
 void Project::clear()
 {
     tracks.clear();
+    auxes.clear();
     removedTracks.clear();
     markers.clear();
     name = "Untitled";
@@ -205,7 +316,9 @@ void Project::clear()
     cycleEnabled = false;
     masterVolumeDb = 0.0f;
     clickOutput = OutputRoute::stereoOut();
+    stereoOutToSecond = false;
     outputStrips.clear();
+    auxes.clear();
     projectFile = juce::File();
     clearUndoHistory();
     dirty = false;
@@ -222,14 +335,17 @@ std::vector<OutputRoute> Project::usedOutputs() const
     std::vector<OutputRoute> used;
     auto add = [&used] (const OutputRoute& r)
     {
-        if (r.kind == OutputRoute::Kind::device && std::find (used.begin(), used.end(), r) == used.end())
+        if (r.hasStrip() && std::find (used.begin(), used.end(), r) == used.end())
             used.push_back (r);
     };
     for (auto& t : tracks)
         add (t->output);
+    for (auto& a : auxes)
+        add (a->output);
     add (clickOutput);
     std::sort (used.begin(), used.end(), [] (const OutputRoute& a, const OutputRoute& b)
     {
+        if (a.kind != b.kind) return a.kind == OutputRoute::Kind::device;
         return a.first != b.first ? a.first < b.first : a.stereo && ! b.stereo;
     });
     return used;
@@ -241,6 +357,8 @@ void Project::changed (bool structure)
     dirty = true;
     for (auto& t : tracks)
         t->pushToLive();
+    for (auto& a : auxes)
+        a->pushToLive();
     for (auto& [label, strip] : outputStrips)
         strip.pushToLive();
     listeners.call ([structure] (Listener& l) { l.projectChanged (structure); });
@@ -282,57 +400,93 @@ void Project::clearUndoHistory()
     redoStack.clear();
 }
 
+// Reads the fields shared by tracks and auxes (everything but id and plugins).
+static void readTrackFields (Track& t, const juce::var& tv, const juce::File& base, int index)
+{
+    const auto type = tv["type"].toString();
+    t.type = type == "instrument" ? Track::Type::instrument : type == "aux" ? Track::Type::aux : Track::Type::audio;
+    t.name = tv["name"].toString();
+    t.colour = tv["colour"].toString().isNotEmpty() ? juce::Colour::fromString (tv["colour"].toString())
+                                                    : Project::defaultColourFor (t.type, index);
+    t.volumeDb = (float) (double) tv["volume"];
+    t.pan = (float) (double) tv["pan"];
+    t.mute = (bool) tv["mute"];
+    t.solo = (bool) tv["solo"];
+    t.armed = (bool) tv["armed"];
+    t.monitor = (bool) tv["monitor"];
+    t.inputChannel = (int) tv["input"];
+    t.stereoInput = (bool) tv["stereoInput"];
+    t.output = OutputRoute::fromLabel (tv["output"].toString());
+    t.inputBus = juce::jlimit (0, Project::numBuses - 1, (int) tv["inputBus"]);
+    for (auto& snd : t.sends)
+        snd = {};
+    if (auto* arr = tv["sends"].getArray())
+        for (int i = 0; i < juce::jmin (Track::numSends, arr->size()); ++i)
+        {
+            const auto& sv = arr->getReference (i);
+            const auto route = OutputRoute::fromLabel (sv["bus"].toString());
+            if (route.kind != OutputRoute::Kind::bus)
+                continue;
+            t.sends[i].bus = route.first;
+            t.sends[i].levelDb = (float) (double) sv["level"];
+            t.sends[i].pre = (bool) sv["pre"];
+            t.sends[i].mute = (bool) sv["mute"];
+        }
+    t.regions.clear();
+    if (auto* regs = tv["regions"].getArray())
+        for (auto& rv : *regs)
+            t.regions.push_back (regionFromVar (rv, base));
+}
+
 void Project::restore (const juce::var& state)
 {
     // Keep the existing track objects (and so their plugins) where the id matches.
     std::map<juce::String, std::unique_ptr<Track>> pool;
     for (auto& t : tracks)
         pool[t->id] = std::move (t);
+    for (auto& a : auxes)
+        pool[a->id] = std::move (a);
     tracks.clear();
+    auxes.clear();
     for (auto& [id, t] : removedTracks)
         if (pool.find (id) == pool.end())
             pool[id] = std::move (t);
     removedTracks.clear();
 
     const juce::File base = projectFile.getParentDirectory();
-    if (auto* arr = state["tracks"].getArray())
+    auto take = [&pool] (const juce::String& tid)
     {
+        std::unique_ptr<Track> t;
+        if (auto it = pool.find (tid); it != pool.end())
+        {
+            t = std::move (it->second);
+            pool.erase (it);
+        }
+        else
+        {
+            t = std::make_unique<Track>();
+            t->id = tid;
+        }
+        return t;
+    };
+    if (auto* arr = state["tracks"].getArray())
         for (auto& tv : *arr)
         {
-            const juce::String tid = tv["id"].toString();
-            std::unique_ptr<Track> t;
-            if (auto it = pool.find (tid); it != pool.end())
-            {
-                t = std::move (it->second);
-                pool.erase (it);
-            }
-            else
-            {
-                t = std::make_unique<Track>();
-                t->id = tid;
-            }
-            t->type = tv["type"].toString() == "instrument" ? Track::Type::instrument : Track::Type::audio;
-            t->name = tv["name"].toString();
-            t->colour = juce::Colour::fromString (tv["colour"].toString());
-            t->volumeDb = (float) (double) tv["volume"];
-            t->pan = (float) (double) tv["pan"];
-            t->mute = (bool) tv["mute"];
-            t->solo = (bool) tv["solo"];
-            t->armed = (bool) tv["armed"];
-            t->monitor = (bool) tv["monitor"];
-            t->inputChannel = (int) tv["input"];
-            t->stereoInput = (bool) tv["stereoInput"];
-            t->output = OutputRoute::fromLabel (tv["output"].toString());
-            t->regions.clear();
-            if (auto* regs = tv["regions"].getArray())
-                for (auto& rv : *regs)
-                    t->regions.push_back (regionFromVar (rv, base));
+            auto t = take (tv["id"].toString());
+            readTrackFields (*t, tv, base, (int) tracks.size());
             const bool needsInstrument = t->type == Track::Type::instrument && t->processors->instrument.isEmpty();
             tracks.push_back (std::move (t));
             if (needsInstrument && onTrackCreated)
                 onTrackCreated (*tracks.back());
         }
-    }
+    if (auto* arr = state["auxes"].getArray())
+        for (auto& av : *arr)
+        {
+            auto a = take (av["id"].toString());
+            readTrackFields (*a, av, base, 0);
+            a->type = Track::Type::aux;
+            auxes.push_back (std::move (a));
+        }
     for (auto& [id, t] : pool)
         removedTracks[id] = std::move (t);
 
@@ -437,79 +591,96 @@ static juce::var slotToVar (const PluginSlot& s)
     return juce::var (o);
 }
 
+static juce::var trackToVar (const Track& t, const juce::File& base, bool includePluginState)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("id", t.id);
+    o->setProperty ("type", t.type == Track::Type::instrument ? "instrument" : t.type == Track::Type::aux ? "aux" : "audio");
+    o->setProperty ("name", t.name);
+    o->setProperty ("colour", t.colour.toString());
+    o->setProperty ("volume", t.volumeDb);
+    o->setProperty ("pan", t.pan);
+    o->setProperty ("mute", t.mute);
+    o->setProperty ("solo", t.solo);
+    o->setProperty ("armed", t.armed);
+    o->setProperty ("monitor", t.monitor);
+    o->setProperty ("input", t.inputChannel);
+    o->setProperty ("stereoInput", t.stereoInput);
+    o->setProperty ("output", t.output.label());
+    if (t.type == Track::Type::aux)
+        o->setProperty ("inputBus", t.inputBus);
+    juce::Array<juce::var> sends;
+    int lastUsed = -1;
+    for (int i = 0; i < Track::numSends; ++i)
+        if (! t.sends[i].isEmpty())
+            lastUsed = i;
+    for (int i = 0; i <= lastUsed; ++i)
+    {
+        auto* so = new juce::DynamicObject();
+        const auto& snd = t.sends[i];
+        so->setProperty ("bus", snd.isEmpty() ? juce::String() : OutputRoute::bus (snd.bus).label());
+        so->setProperty ("level", snd.levelDb);
+        so->setProperty ("pre", snd.pre);
+        so->setProperty ("mute", snd.mute);
+        sends.add (juce::var (so));
+    }
+    if (! sends.isEmpty())
+        o->setProperty ("sends", sends);
+    juce::Array<juce::var> regs;
+    for (auto& r : t.regions)
+        regs.add (regionToVar (r, base));
+    o->setProperty ("regions", regs);
+
+    if (includePluginState)
+    {
+        auto* p = new juce::DynamicObject();
+        p->setProperty ("instrument", slotToVar (t.processors->instrument));
+        juce::Array<juce::var> inserts;
+        for (auto& sl : t.processors->inserts)
+            inserts.add (slotToVar (sl));
+        p->setProperty ("inserts", inserts);
+        o->setProperty ("plugins", juce::var (p));
+    }
+    return juce::var (o);
+}
+
 juce::var Project::arrangementToVar (bool includePluginState) const
 {
     const juce::File base = projectFile.getParentDirectory();
     auto* root = new juce::DynamicObject();
-    juce::Array<juce::var> trackArray;
+    juce::Array<juce::var> trackArray, auxArray;
     for (auto& t : tracks)
-    {
-        auto* o = new juce::DynamicObject();
-        o->setProperty ("id", t->id);
-        o->setProperty ("type", t->type == Track::Type::instrument ? "instrument" : "audio");
-        o->setProperty ("name", t->name);
-        o->setProperty ("colour", t->colour.toString());
-        o->setProperty ("volume", t->volumeDb);
-        o->setProperty ("pan", t->pan);
-        o->setProperty ("mute", t->mute);
-        o->setProperty ("solo", t->solo);
-        o->setProperty ("armed", t->armed);
-        o->setProperty ("monitor", t->monitor);
-        o->setProperty ("input", t->inputChannel);
-        o->setProperty ("stereoInput", t->stereoInput);
-        o->setProperty ("output", t->output.label());
-        juce::Array<juce::var> regs;
-        for (auto& r : t->regions)
-            regs.add (regionToVar (r, base));
-        o->setProperty ("regions", regs);
-
-        if (includePluginState)
-        {
-            auto* p = new juce::DynamicObject();
-            p->setProperty ("instrument", slotToVar (t->processors->instrument));
-            juce::Array<juce::var> inserts;
-            for (auto& s : t->processors->inserts)
-                inserts.add (slotToVar (s));
-            p->setProperty ("inserts", inserts);
-            o->setProperty ("plugins", juce::var (p));
-        }
-        trackArray.add (juce::var (o));
-    }
+        trackArray.add (trackToVar (*t, base, includePluginState));
+    for (auto& a : auxes)
+        auxArray.add (trackToVar (*a, base, includePluginState));
     root->setProperty ("tracks", trackArray);
+    root->setProperty ("auxes", auxArray);
     return juce::var (root);
 }
 
 void Project::arrangementFromVar (const juce::var& v, const juce::File& base)
 {
     tracks.clear();
+    auxes.clear();
     removedTracks.clear();
-    if (auto* arr = v["tracks"].getArray())
+    auto read = [&] (const juce::var& tv, bool aux)
     {
+        auto t = std::make_unique<Track>();
+        t->id = tv["id"].toString().isNotEmpty() ? tv["id"].toString() : newId();
+        readTrackFields (*t, tv, base, (int) tracks.size());
+        t->armed = false;
+        if (aux)
+            t->type = Track::Type::aux;
+        t->pluginStateToLoad = tv["plugins"];
+        t->pushToLive();
+        (aux ? auxes : tracks).push_back (std::move (t));
+    };
+    if (auto* arr = v["tracks"].getArray())
         for (auto& tv : *arr)
-        {
-            auto t = std::make_unique<Track>();
-            t->id = tv["id"].toString().isNotEmpty() ? tv["id"].toString() : newId();
-            t->type = tv["type"].toString() == "instrument" ? Track::Type::instrument : Track::Type::audio;
-            t->name = tv["name"].toString();
-            t->colour = tv["colour"].toString().isNotEmpty() ? juce::Colour::fromString (tv["colour"].toString())
-                                                             : defaultColourFor (t->type, (int) tracks.size());
-            t->volumeDb = (float) (double) tv["volume"];
-            t->pan = (float) (double) tv["pan"];
-            t->mute = (bool) tv["mute"];
-            t->solo = (bool) tv["solo"];
-            t->armed = false;
-            t->monitor = (bool) tv["monitor"];
-            t->inputChannel = (int) tv["input"];
-            t->stereoInput = (bool) tv["stereoInput"];
-            t->output = OutputRoute::fromLabel (tv["output"].toString());
-            if (auto* regs = tv["regions"].getArray())
-                for (auto& rv : *regs)
-                    t->regions.push_back (regionFromVar (rv, base));
-            t->pluginStateToLoad = tv["plugins"];
-            t->pushToLive();
-            tracks.push_back (std::move (t));
-        }
-    }
+            read (tv, false);
+    if (auto* arr = v["auxes"].getArray())
+        for (auto& av : *arr)
+            read (av, true);
 }
 
 } // namespace thinkin

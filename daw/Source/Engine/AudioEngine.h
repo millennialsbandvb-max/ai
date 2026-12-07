@@ -3,6 +3,7 @@
 #include "../Model/Project.h"
 #include "AudioFileCache.h"
 #include "PluginHost.h"
+#include "SecondDevice.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <array>
@@ -28,6 +29,7 @@ public:
     void openAudioDevice();
     void saveDeviceSetup();
     juce::AudioDeviceManager& getDeviceManager() { return deviceManager; }
+    SecondDevice& getSecondDevice()               { return secondDevice; }
     AudioFileCache& getFileCache()               { return fileCache; }
     PluginHost& getPluginHost()                  { return pluginHost; }
     juce::MidiMessageCollector& getMidiCollector() { return midiCollector; }
@@ -106,6 +108,10 @@ private:
             int inputChannel = 0;
             bool stereoInput = false;
             OutputRoute output;
+            bool aux = false;
+            int inputBus = 0;
+            int sendBus[Track::numSends] {};
+            std::vector<std::shared_ptr<TrackLive>> feeds, fedBy;   // for implicit solo
             std::vector<Clip> clips;
             std::vector<Event> events;   // sorted by time
             juce::AudioBuffer<float> scratch;
@@ -117,10 +123,15 @@ private:
         double beatsPerBar = 4.0;
         juce::int64 cycleStart = 0, cycleEnd = 0;
         bool cycle = false;
+        int capacity = 512;
         std::vector<std::unique_ptr<TrackState>> tracks;
+        std::vector<std::unique_ptr<TrackState>> auxes;      // sorted by input bus
+        std::array<int, Project::numBuses> busSlot {};      // bus -> busBuffers index, -1 = unused
+        std::vector<juce::AudioBuffer<float>> busBuffers;
         struct OutputState { OutputRoute route; std::shared_ptr<TrackLive> live; };
         std::vector<OutputState> outputs;   // output channel strips in use
         OutputRoute clickOutput;
+        bool stereoOutToSecond = false;
         juce::MidiBuffer emptyMidi;
     };
 
@@ -167,8 +178,9 @@ private:
     // channels are passed), or -1. Filled when the device starts.
     std::array<int, 128> inputIndex {}, outputIndex {};
     int numDeviceOutputs = 0;
-    static void addToDestination (juce::AudioBuffer<float>& out, const OutputRoute&, const juce::AudioBuffer<float>& src,
-                                  int srcLeft, int srcRight, int srcStart, int outOffset, int num, float lg, float rg);
+    int mixChannelFor (const OutputRoute&) const;
+    void addToDestination (Snapshot&, juce::AudioBuffer<float>& out, const OutputRoute&, const juce::AudioBuffer<float>& src,
+                           int srcLeft, int srcRight, int outOffset, int num, float lg, float rg, int lowestBus);
     juce::String lastDeviceKey;
 
     void renderMetronome (const Snapshot&, juce::int64 pos, int num, int outOffset, juce::AudioBuffer<float>& out);
@@ -180,6 +192,7 @@ private:
     PluginHost& pluginHost;
     AudioFileCache fileCache;
     juce::AudioDeviceManager deviceManager;
+    SecondDevice secondDevice;
     juce::MidiMessageCollector midiCollector;
     juce::TimeSliceThread writerThread { "thinkin recorder" };
 

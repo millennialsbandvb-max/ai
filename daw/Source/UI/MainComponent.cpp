@@ -49,11 +49,13 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& cm) : commands (c
     setOpaque (true);
     engine.openAudioDevice();
     engine.getDeviceManager().addChangeListener (this);
+    engine.getSecondDevice().getManager().addChangeListener (this);
     pluginHost.getKnownPlugins().addChangeListener (this);
 
     ctx.openPianoRoll = [this] { showBottomPane (BottomPane::pianoRoll); };
     ctx.showMessage = [this] (const juce::String& m) { showMessage ("thinkin", m); };
     ctx.scanPlugins = [this] { showPluginManager(); };
+    ctx.showAudioSettings = [this] { showAudioSettings(); };
     ctx.importFiles = [this] (const juce::StringArray& f, double beat, Track* t) { importFiles (f, beat, t); };
 
     controlBar = std::make_unique<ControlBar> (ctx, commands);
@@ -78,6 +80,7 @@ MainComponent::~MainComponent()
     ctx.closePluginWindows (nullptr);
     pluginHost.getKnownPlugins().removeChangeListener (this);
     engine.getDeviceManager().removeChangeListener (this);
+    engine.getSecondDevice().getManager().removeChangeListener (this);
     engine.saveDeviceSetup();
     pianoRoll.reset();
     mixer.reset();
@@ -144,7 +147,7 @@ void MainComponent::showInspector (bool show)
 
 void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
-    if (source == &engine.getDeviceManager())
+    if (source == &engine.getDeviceManager() || source == &engine.getSecondDevice().getManager())
     {
         engine.saveDeviceSetup();
         project.changed (false);   // refresh input lists
@@ -688,12 +691,58 @@ void MainComponent::doBounceMix()
     showMessage ("Bounce", job.ok ? "Saved " + file.getFullPathName() : error);
 }
 
+namespace
+{
+    // Second tab of Audio Settings: a device that plays alongside the main
+    // interface (built-in headphones, say). ASIO drives one interface only, so
+    // this device runs through Windows Audio or DirectSound and is kept in step
+    // with the interface by thinkin.
+    class SecondDevicePage : public juce::Component
+    {
+    public:
+        explicit SecondDevicePage (SecondDevice& d)
+            : device (d), selector (d.getManager(), 0, 0, 1, DriftFifo::maxChannels, false, false, true, false)
+        {
+            info.setText ("Use this for headphones or speakers that are not part of your audio interface "
+                          "(for example Realtek headphones next to an X18 on ASIO). Choose Windows Audio as "
+                          "the type and pick the device. Its outputs then appear as Device 2 in every Output "
+                          "menu, and the Stereo Out's output slot can copy the main mix to it. Expect a little "
+                          "more delay on this device than on the interface.",
+                          juce::dontSendNotification);
+            info.setColour (juce::Label::textColourId, theme::textDim);
+            info.setFont (theme::font (12.0f));
+            info.setJustificationType (juce::Justification::topLeft);
+            addAndMakeVisible (info);
+            addAndMakeVisible (selector);
+            off.onClick = [this] { device.close(); };
+            addAndMakeVisible (off);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (12);
+            info.setBounds (r.removeFromTop (78));
+            off.setBounds (r.removeFromBottom (28).removeFromRight (160));
+            selector.setBounds (r);
+        }
+
+    private:
+        SecondDevice& device;
+        juce::Label info;
+        juce::AudioDeviceSelectorComponent selector;
+        juce::TextButton off { "Turn Off Device 2" };
+    };
+}
+
 void MainComponent::showAudioSettings()
 {
-    auto* selector = new juce::AudioDeviceSelectorComponent (engine.getDeviceManager(), 0, 64, 1, 64, true, false, true, false);
-    selector->setSize (560, 480);
+    auto* tabs = new juce::TabbedComponent (juce::TabbedButtonBar::TabsAtTop);
+    tabs->addTab ("Audio Interface", theme::panel,
+                  new juce::AudioDeviceSelectorComponent (engine.getDeviceManager(), 0, 64, 1, 64, true, false, true, false), true);
+    tabs->addTab ("Device 2 (Headphones)", theme::panel, new SecondDevicePage (engine.getSecondDevice()), true);
+    tabs->setSize (600, 560);
     juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (selector);
+    o.content.setOwned (tabs);
     o.dialogTitle = "Audio and MIDI Settings";
     o.dialogBackgroundColour = theme::panel;
     o.useNativeTitleBar = true;
@@ -1010,6 +1059,15 @@ void MainComponent::routeDemoToOutputs()
         project.tracks[2]->output = OutputRoute::device (4, false);   // Output 5
         project.clickOutput = OutputRoute::device (6, false);         // Output 7
         project.outputStrip (OutputRoute::device (2, true)).volumeDb = -4.5f;
+        // Sends: vocal and keys to a reverb bus, drums pre-fader to a monitor bus.
+        project.tracks[2]->sends[0] = { 0, -8.0f, false, false };
+        project.tracks[0]->sends[0] = { 1, -3.0f, true, false };
+        if (project.tracks.size() >= 4)
+            project.tracks[3]->sends[0] = { 0, -12.0f, false, false };
+        project.ensureAuxForBus (0);
+        project.ensureAuxForBus (1);
+        project.auxes[0]->name = "Reverb";
+        project.auxes[1]->name = "Drum Mon";
         if (auto* t = project.tracks[1].get())
             ctx.selectTrack (t);
         project.changed (true);
