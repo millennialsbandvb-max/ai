@@ -55,6 +55,8 @@ namespace thinkin::CommandIDs
         // ---- MainStage mode
         toggleMainStage, mainStageLayout, mainStageEdit, mainStagePerform, newPatch, newPatchSet,
 
+        openMainWindow,
+
         lastCommand   // keep last
     };
 }

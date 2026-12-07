@@ -102,7 +102,7 @@ pull audio off a Mac project, not as a full transfer.
   chosen interface is switched on, so a multichannel interface shows all of
   its inputs in the channel strips' input menus.
 - **Instruments and effects**: a built-in polyphonic synth, and VST3 instruments
-  and effects (*Settings > Plug-in Manager* scans for them). Plugin state is
+  and effects (*thinkin > Settings > Plug-in Manager* scans for them). Plugin state is
   saved with the project.
 - **Projects**: saved as `<Name>/<Name>.thinkin` (JSON) with an `Audio Files`
   folder. Audio dropped in from elsewhere is copied into it on save.
@@ -115,7 +115,7 @@ of a USB mixer. To record every channel:
 
 1. Install the interface maker's ASIO driver (for the X18/XR18, Behringer's
    X-AIR USB driver from behringer.com) and restart the PC.
-2. In thinkin: *Settings > Audio Settings*, set **Audio device type** to
+2. In thinkin: *thinkin > Settings > Audio and MIDI*, set **Audio device type** to
    **ASIO** and pick the interface. All of its inputs are switched on.
 3. On each audio track, choose the input in the channel strip's input menu
    (Input 1 to Input 18, or a stereo pair).
@@ -152,7 +152,7 @@ feedback loops.
 ASIO drives one interface at a time, so to hear thinkin on the computer's own
 headphone jack while recording through an interface:
 
-1. *Settings > Audio Settings*, tab **Device 2 (Headphones)**: choose
+1. *thinkin > Settings > Audio and MIDI*, tab **Device 2 (Headphones)**: choose
    **Windows Audio** and the Realtek output.
 2. Either click the **Stereo Out** strip's output slot and tick *Also play on
    Device 2*, for the whole mix, or pick *Device 2* > *Output 1-2* in any
@@ -163,6 +163,14 @@ slightly as their clocks drift, so there are no clicks. The second device
 lags the interface by a few milliseconds, which is fine for listening but not
 for monitoring while you play.
 
+## Menus
+
+The menu bar follows Logic's: **thinkin** (Logic's app menu: Settings, Key
+Commands, Quit), **File** (with Movie, Import, Export and Bounce submenus),
+**Edit**, **Track**, **Navigate**, **Record**, **Mix**, **View**, **Window**
+(Open Main Window Ctrl+1, Open Mixer Ctrl+2, Open Piano Roll Ctrl+4, the
+Movie window and MainStage) and **Help**.
+
 ## DMX lighting tracks
 
 *Track > New DMX Lighting Track* makes a track whose regions hold lighting cues: one
@@ -172,7 +180,7 @@ points and hold after the last one, so a cue sits on the timeline like any
 region: move, copy, split, loop and mute it.
 
 - Output: an **Enttec DMX USB Pro** (or a compatible "USB Pro" widget), picked
-  under *Settings > DMX Output...*. Windows sees it as a COM port once FTDI's
+  under *thinkin > Settings > DMX Output...*. Windows sees it as a COM port once FTDI's
   **VCP driver** is installed (Device Manager > Ports should list "USB Serial
   Port (COMn)").
 - Overlapping DMX tracks merge highest-takes-precedence; mute and solo work as
@@ -185,7 +193,7 @@ region: move, copy, split, loop and mute it.
 track shows thumbnails, and plays in sync with the playhead (scrubbing,
 cycle and jumps included). Several video tracks can play at once:
 
-- **Scoring to picture**: the Movie window (*View > Show Movie Window*) shows
+- **Scoring to picture**: the Movie window (*Window > Show Movie Window*) shows
   the top video track at the playhead.
 - **Live show screens**: in the track's inspector choose *Display 2*, *3*...
   and it plays full screen on that monitor or projector. Tracks on the same
@@ -196,12 +204,12 @@ cycle and jumps included). Several video tracks can play at once:
 
 ## MainStage mode
 
-*View > MainStage Mode* (Ctrl+Alt+M) turns thinkin into a live rig, as in
+*Window > MainStage Mode* (Ctrl+Alt+M) turns thinkin into a live rig, as in
 MainStage. A **concert** holds **sets** and **patches**; each patch has its
 own channel strips (software instruments, or audio strips that hear a live
 input), and the project's tracks play behind them as backing tracks.
 
-- **Layout** (*View > MainStage > Layout*): place knobs, faders, buttons and
+- **Layout** (*Window > MainStage > Layout*): place knobs, faders, buttons and
   the keyboard; right-click a control and choose *Learn Hardware Assignment*,
   then move a knob on your controller.
 - **Edit**: the Patch List (+ for a new patch or set; right-click to rename,
@@ -224,7 +232,7 @@ thinkin uses Logic's default key commands. On a PC, Command becomes **Ctrl** and
 Option becomes **Alt**. Logic's Control key also becomes Ctrl, except where Logic
 already uses Command with the same key; then it becomes **Ctrl+Alt** (Control-R,
 Record Enable, is Ctrl+Alt+R because Ctrl+R is Repeat). Open
-*Settings > Key Commands > Edit Assignments* (Alt+K) to see every command or
+*thinkin > Key Commands > Edit Assignments* (Alt+K) to see every command or
 change a key. Your changes are kept in `%APPDATA%\thinkin\KeyCommands.xml`.
 
 **Transport**

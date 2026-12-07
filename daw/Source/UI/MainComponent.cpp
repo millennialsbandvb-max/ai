@@ -352,7 +352,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case exportStems:     set ("All Tracks as Audio Files...", "File"); key ('e', cmd | shift); break;
         case exportMidi:      set ("Selection as MIDI File...", "File"); key ('e', cmd | alt); break;
         case bounceMix:       set ("Bounce Project or Section...", "File"); key ('b', cmd); break;
-        case audioSettings:   set ("Audio and MIDI Settings...", "Settings"); key (',', cmd); break;
+        case audioSettings:   set ("Audio and MIDI...", "Settings"); key (',', cmd); break;
         case pluginManager:   set ("Plug-in Manager (scan VST3)...", "Settings"); break;
         case keyCommandsWindow: set ("Key Commands > Edit Assignments...", "Settings"); key ('k', alt); break;
 
@@ -473,8 +473,9 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case toggleInspector: set ("Show Inspector", "View", ticked (inspectorVisible)); key ('i'); break;
         case toggleMixer:     set ("Show Mixer", "View", ticked (bottom == BottomPane::mixer)); key ('x'); break;
         case togglePianoRoll: set ("Show Piano Roll", "View", ticked (bottom == BottomPane::pianoRoll)); key ('p'); break;
-        case openMixer:       set ("Open Mixer", "View"); key ('2', cmd); break;
-        case openPianoRoll:   set ("Open Piano Roll", "View"); key ('4', cmd); break;
+        case openMainWindow:  set ("Open Main Window", "Window"); key ('1', cmd); break;
+        case openMixer:       set ("Open Mixer", "Window"); key ('2', cmd); break;
+        case openPianoRoll:   set ("Open Piano Roll", "Window"); key ('4', cmd); break;
         case zoomIn:          set ("Zoom Horizontal In", "View"); key (KP::rightKey, cmd); break;
         case zoomOut:         set ("Zoom Horizontal Out", "View"); key (KP::leftKey, cmd); break;
         case zoomVerticalIn:  set ("Zoom Vertical In", "View"); key (KP::downKey, cmd); break;
@@ -724,7 +725,7 @@ bool MainComponent::perform (const InvocationInfo& info)
             break;
         case record: case recordToggle:
             if (! engine.isRecording() && engine.getDeviceManager().getCurrentAudioDevice() == nullptr)
-                showMessage ("Record", "No audio device is open. Choose one in Settings > Audio and MIDI Settings.");
+                showMessage ("Record", "No audio device is open. Choose one in thinkin > Settings > Audio and MIDI.");
             engine.toggleRecord();
             break;
         case toggleCycle:     project.cycleEnabled = ! project.cycleEnabled; project.changed (true); break;
@@ -853,8 +854,9 @@ bool MainComponent::perform (const InvocationInfo& info)
         case toggleInspector: showInspector (! inspectorVisible); break;
         case toggleMixer:     showBottomPane (bottom == BottomPane::mixer ? BottomPane::none : BottomPane::mixer); break;
         case togglePianoRoll: showBottomPane (bottom == BottomPane::pianoRoll ? BottomPane::none : BottomPane::pianoRoll); break;
-        case openMixer:       showBottomPane (BottomPane::mixer); break;
-        case openPianoRoll:   showBottomPane (BottomPane::pianoRoll); break;
+        case openMainWindow:  setMainStageMode (false); toFront (true); break;
+        case openMixer:       setMainStageMode (false); showBottomPane (BottomPane::mixer); break;
+        case openPianoRoll:   setMainStageMode (false); showBottomPane (BottomPane::pianoRoll); break;
         case zoomIn:  tracksArea->zoom (1.4); break;
         case zoomOut: tracksArea->zoom (1.0 / 1.4); break;
         case zoomVerticalIn:  tracksArea->zoomVertical (1.25); break;
@@ -887,7 +889,8 @@ bool MainComponent::perform (const InvocationInfo& info)
 
 juce::StringArray MainComponent::getMenuBarNames()
 {
-    return { "File", "Edit", "Track", "Navigate", "Record", "View", "Settings", "Help" };
+    // Logic's menu bar. The first menu stands in for the "Logic Pro" app menu.
+    return { "thinkin", "File", "Edit", "Track", "Navigate", "Record", "Mix", "View", "Window", "Help" };
 }
 
 juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
@@ -905,70 +908,99 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
     switch (index)
     {
         case 0:
+        {
+            m.addItem ("About thinkin", [this]
+            {
+                showMessage ("About thinkin", "thinkin " + juce::JUCEApplication::getInstance()->getApplicationVersion()
+                                              + "\nA Logic-style DAW for Windows, with MainStage mode, DMX and video tracks.");
+            });
+            m.addSeparator();
+            m.addSubMenu ("Settings", sub ({ audioSettings, dmxSettings, pluginManager }));
+            auto keys = sub ({ keyCommandsWindow });
+            keys.addItem ("Show Key Commands (quick list)", [this] { showKeyCommands(); });
+            m.addSubMenu ("Key Commands", keys);
+            m.addSeparator();
+            m.addCommandItem (&commands, juce::StandardApplicationCommandIDs::quit);
+            break;
+        }
+        case 1:
             add ({ newProject, openProject });
             m.addSeparator();
             add ({ saveProject, saveProjectAs });
             m.addSeparator();
-            add ({ importAny, openMovie });
-            m.addSubMenu ("Import", sub ({ importAudio, importMidi, importAaf, importLogicFolder, importLogicPackage }));
-            m.addSubMenu ("Export", sub ({ exportTrack, exportStems, exportMidi }));
-            add ({ bounceMix });
-            m.addSeparator();
-            m.addCommandItem (&commands, juce::StandardApplicationCommandIDs::quit);
+            m.addSubMenu ("Movie", sub ({ openMovie, toggleMovieWindow, videoOnMainDisplay }));
+            m.addSubMenu ("Import", sub ({ importAny, importAudio, importMidi, importAaf, importLogicFolder, importLogicPackage }));
+            m.addSubMenu ("Export", sub ({ exportMidi, exportTrack, exportStems }));
+            m.addSubMenu ("Bounce", sub ({ bounceMix }));
             break;
-        case 1:
+        case 2:
             add ({ undo, redo });
             m.addSeparator();
             add ({ cutRegions, copyRegions, pasteRegions, deleteSelection });
             m.addSeparator();
-            m.addSubMenu ("Select", sub ({ selectAll, deselectAll, invertSelection, selectInsideLocators,
-                                           selectPreviousRegion, selectNextRegion }));
+            add ({ selectAll });
+            m.addSubMenu ("Select", sub ({ deselectAll, invertSelection, selectInsideLocators,
+                                           selectPreviousRegion, selectNextRegion, togglePreviousRegion, toggleNextRegion }));
             m.addSeparator();
-            add ({ splitAtPlayhead, splitAtLocators, joinRegions, repeatRegion, muteRegion });
+            add ({ repeatRegion });
             m.addSubMenu ("Move", sub ({ nudgeLeft, nudgeRight, moveRegionToPlayhead }));
+            m.addSubMenu ("Snap", sub ({ toggleSnap }));
+            m.addSubMenu ("Split", sub ({ splitAtPlayhead, splitAtLocators }));
+            m.addSubMenu ("Join", sub ({ joinRegions }));
+            m.addSeparator();
+            add ({ muteRegion });
             m.addSubMenu ("Transpose", sub ({ transposeUp, transposeDown, transposeOctaveUp, transposeOctaveDown }));
             add ({ quantizeRegions });
-            m.addSeparator();
-            add ({ toggleSnap, showToolMenu });
-            m.addSubMenu ("Tools", sub ({ toolPointer, toolPencil, toolScissors, toolEraser }));
-            break;
-        case 2:
-            add ({ newAudioTrack, newInstrumentTrack, newDmxTrack, newVideoTrack, duplicateTrack, duplicateTrackWithContent,
-                   deleteTrack, renameTrack });
-            m.addSeparator();
-            add ({ selectPreviousTrack, selectNextTrack });
-            m.addSeparator();
-            add ({ muteTrack, soloTrack, armTrack, monitorTrack, clearSolo, muteOffAll });
             break;
         case 3:
+            add ({ newAudioTrack, newInstrumentTrack, newDmxTrack, newVideoTrack, duplicateTrack });
+            m.addSubMenu ("Other", sub ({ duplicateTrackWithContent }));
+            m.addSeparator();
+            add ({ deleteTrack });
+            m.addSeparator();
+            add ({ renameTrack });
+            m.addSeparator();
+            add ({ selectPreviousTrack, selectNextTrack });
+            break;
+        case 4:
+            m.addSubMenu ("Go To", sub ({ goToPosition, goToLeftLocator, goToRightLocator, goToSelectionStart, goToSelectionEnd,
+                                          goToStart, goToEndOfLastRegion }));
             add ({ play, playFromSelection, stop, pause });
             m.addSeparator();
-            add ({ goToStart, goToEndOfLastRegion, previousBar, nextBar, fastRewind, fastForward, goToPosition });
-            m.addSubMenu ("Go To", sub ({ goToLeftLocator, goToRightLocator, goToSelectionStart, goToSelectionEnd }));
+            add ({ previousBar, nextBar, fastRewind, fastForward });
             m.addSeparator();
-            add ({ toggleCycle, cycleToSelection, roundedCycleToSelection });
+            add ({ cycleToSelection, roundedCycleToSelection, toggleCycle });
             m.addSubMenu ("Other", sub ({ moveLocatorsForward, moveLocatorsBackward, doubleCycle, halveCycle }));
             m.addSeparator();
             m.addSubMenu ("Marker", sub ({ createMarker, deleteMarker, renameMarker, previousMarker, nextMarker,
                                            setLocatorsByMarker, setLocatorsByPreviousMarker, setLocatorsByNextMarker,
                                            goToMarkerNumber }));
             break;
-        case 4: add ({ record, recordToggle, toggleMetronome }); break;
-        case 5:
-            add ({ toggleInspector, toggleMixer, togglePianoRoll, toggleDmxEditor, toggleMovieWindow, videoOnMainDisplay,
-                   openMixer, openPianoRoll });
+        case 5: add ({ record, recordToggle }); m.addSeparator(); add ({ toggleMetronome }); break;
+        case 6:
+            add ({ muteTrack, soloTrack, armTrack, monitorTrack });
             m.addSeparator();
-            add ({ toggleMainStage });
-            m.addSubMenu ("MainStage", sub ({ mainStageLayout, mainStageEdit, mainStagePerform, newPatch, newPatchSet }));
+            add ({ clearSolo, muteOffAll });
+            break;
+        case 7:
+            add ({ toggleInspector, toggleMixer, togglePianoRoll, toggleDmxEditor });
             m.addSeparator();
             add ({ zoomIn, zoomOut, zoomVerticalIn, zoomVerticalOut });
             m.addSubMenu ("Individual Track Zoom", sub ({ trackZoomIn, trackZoomOut, trackZoomReset, trackZoomResetAll }));
             add ({ zoomToFit, zoomToFitLocators, waveformZoomIn, waveformZoomOut });
             m.addSeparator();
-            add ({ pageLeft, pageRight, pageUp, pageDown, catchPlayhead });
+            add ({ pageLeft, pageRight, pageUp, pageDown });
+            m.addSeparator();
+            add ({ catchPlayhead, showToolMenu });
+            m.addSubMenu ("Tools", sub ({ toolPointer, toolPencil, toolScissors, toolEraser }));
             break;
-        case 6: add ({ audioSettings, dmxSettings, pluginManager, keyCommandsWindow }); break;
-        case 7:
+        case 8:
+            add ({ openMainWindow, openMixer, openPianoRoll, toggleMovieWindow });
+            m.addSeparator();
+            add ({ toggleMainStage });
+            m.addSubMenu ("MainStage", sub ({ mainStageLayout, mainStageEdit, mainStagePerform, newPatch, newPatchSet }));
+            break;
+        case 9:
             m.addItem ("Moving Projects Between Logic and thinkin", [this] { showTransferHelp(); });
             m.addItem ("Key Commands (quick list)", [this] { showKeyCommands(); });
             break;

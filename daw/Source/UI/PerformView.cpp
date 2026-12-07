@@ -896,7 +896,7 @@ PerformView::PerformView (EditorContext& c) : ctx (c)
     layoutButton.setTooltip ("Layout: arrange the screen controls and assign hardware controls");
     editButton.setTooltip ("Edit: build patches and map screen controls");
     performButton.setTooltip ("Perform: full screen for the stage (Esc to leave)");
-    exitButton.setTooltip ("Back to the tracks (View > MainStage Mode)");
+    exitButton.setTooltip ("Back to the tracks (Window > Open Main Window, Ctrl+1)");
     exitButton.onClick = [this] { if (onExit) onExit(); };
     addAndMakeVisible (exitButton);
 
