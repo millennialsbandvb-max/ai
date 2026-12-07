@@ -1,15 +1,15 @@
 #include "PluginHost.h"
 #include "SynthProcessor.h"
 
-namespace cadence
+namespace thinkin
 {
 
 PluginHost::PluginHost()
 {
     juce::PropertiesFile::Options options;
-    options.applicationName = "Cadence";
+    options.applicationName = "thinkin";
     options.filenameSuffix = "settings";
-    options.folderName = "Cadence";
+    options.folderName = "thinkin";
     options.osxLibrarySubFolder = "Application Support";
     appProperties.setStorageParameters (options);
 
@@ -28,7 +28,7 @@ PluginHost::~PluginHost()
 juce::File PluginHost::getDeadMansPedalFile() const
 {
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-               .getChildFile ("Cadence").getChildFile ("PluginScanCrashes.txt");
+               .getChildFile ("thinkin").getChildFile ("PluginScanCrashes.txt");
 }
 
 void PluginHost::saveKnownPlugins()
@@ -116,4 +116,4 @@ void PluginHost::restoreTrackPlugins (Track& track, double sampleRate, int block
     track.pluginStateToLoad = juce::var();
 }
 
-} // namespace cadence
+} // namespace thinkin

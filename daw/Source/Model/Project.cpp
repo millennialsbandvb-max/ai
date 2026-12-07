@@ -1,6 +1,6 @@
 #include "Project.h"
 
-namespace cadence
+namespace thinkin
 {
 
 juce::String PluginSlot::displayName() const
@@ -46,7 +46,7 @@ Project::~Project() = default;
 juce::File Project::getAudioFilesFolder() const
 {
     if (projectFile == juce::File())
-        return juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Cadence Unsaved Audio");
+        return juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("thinkin Unsaved Audio");
     return projectFile.getParentDirectory().getChildFile ("Audio Files");
 }
 
@@ -441,4 +441,4 @@ void Project::arrangementFromVar (const juce::var& v, const juce::File& base)
     }
 }
 
-} // namespace cadence
+} // namespace thinkin

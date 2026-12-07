@@ -6,7 +6,7 @@
 #include "../IO/ProjectFile.h"
 #include "../IO/StemsIO.h"
 
-namespace cadence
+namespace thinkin
 {
 
 // The bar between the arrangement and the mixer / piano roll; drag to resize.
@@ -52,7 +52,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& cm) : commands (c
     pluginHost.getKnownPlugins().addChangeListener (this);
 
     ctx.openPianoRoll = [this] { showBottomPane (BottomPane::pianoRoll); };
-    ctx.showMessage = [this] (const juce::String& m) { showMessage ("Cadence", m); };
+    ctx.showMessage = [this] (const juce::String& m) { showMessage ("thinkin", m); };
     ctx.scanPlugins = [this] { showPluginManager(); };
     ctx.importFiles = [this] (const juce::StringArray& f, double beat, Track* t) { importFiles (f, beat, t); };
 
@@ -166,7 +166,7 @@ void MainComponent::timerCallback()
 
 juce::String MainComponent::getWindowTitle() const
 {
-    return project.name + (project.isDirty() ? " (edited)" : "") + " - Cadence";
+    return project.name + (project.isDirty() ? " (edited)" : "") + " - thinkin";
 }
 
 void MainComponent::showMessage (const juce::String& title, const juce::String& text)
@@ -420,7 +420,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 5: add ({ toggleInspector, toggleMixer, togglePianoRoll }); m.addSeparator(); add ({ zoomIn, zoomOut }); break;
         case 6: add ({ audioSettings, pluginManager }); break;
         case 7:
-            m.addItem ("Moving Projects Between Logic and Cadence", [this] { showTransferHelp(); });
+            m.addItem ("Moving Projects Between Logic and thinkin", [this] { showTransferHelp(); });
             m.addItem ("Key Commands", [this] { showKeyCommands(); });
             break;
         default: break;
@@ -717,18 +717,18 @@ void MainComponent::showPluginManager()
 
 void MainComponent::showTransferHelp()
 {
-    showMessage ("Moving projects between Logic and Cadence",
-        "LOGIC (Mac) -> CADENCE (PC)\n"
+    showMessage ("Moving projects between Logic and thinkin",
+        "LOGIC (Mac) -> THINKIN (PC)\n"
         "1. In Logic: File > Export > All Tracks as Audio Files. Choose WAV, 24-bit, and tick\n"
         "   \"Include Volume/Pan Automation\" if you want the mix printed.\n"
         "2. In Logic: select the MIDI regions, File > Export > Selection as MIDI File, into the same folder.\n"
-        "3. Copy the folder to the PC. In Cadence: File > Import > Logic Export Folder.\n"
+        "3. Copy the folder to the PC. In thinkin: File > Import > Logic Export Folder.\n"
         "   Tempo, signature and key come from the MIDI file; every audio track starts at bar 1.\n\n"
         "For audio edits with region positions and fades, export AAF from Logic\n"
         "(File > Export > Project as AAF File) and use File > Import > AAF File.\n\n"
         "A .logicx package copied to the PC can be opened with File > Import > Logic Project Package.\n"
         "This is experimental: it reads tempo, key and the recorded audio only.\n\n"
-        "CADENCE (PC) -> LOGIC (Mac)\n"
+        "THINKIN (PC) -> LOGIC (Mac)\n"
         "1. File > Export > All Tracks as Audio Files (Shift+Ctrl+E). Every track (instruments too)\n"
         "   becomes a WAV starting at bar 1, plus one MIDI file and a Project Info.txt.\n"
         "2. In Logic: create a project at the tempo shown in Project Info.txt, drag the WAV files\n"
@@ -880,7 +880,7 @@ void MainComponent::buildDemoProject()
     project.name = "Demo Song";
     project.bpm = 96.0;
     project.key = "A minor";
-    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Cadence Demo");
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("thinkin Demo");
     folder.createDirectory();
 
     auto makeAudio = [&folder] (const juce::String& name, double seconds, std::function<float (double)> fn)
@@ -1002,4 +1002,4 @@ void MainComponent::selectFirstMidiRegion()
             }
 }
 
-} // namespace cadence
+} // namespace thinkin

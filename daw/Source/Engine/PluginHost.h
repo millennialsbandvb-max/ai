@@ -2,7 +2,7 @@
 
 #include "../Model/Project.h"
 
-namespace cadence
+namespace thinkin
 {
 
 // Knows which plugins exist (VST3 on Windows) and creates instruments and effects.
@@ -35,4 +35,4 @@ private:
     juce::KnownPluginList knownPlugins;
 };
 
-} // namespace cadence
+} // namespace thinkin

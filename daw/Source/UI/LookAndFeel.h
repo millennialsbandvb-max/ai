@@ -2,13 +2,13 @@
 
 #include "Theme.h"
 
-namespace cadence
+namespace thinkin
 {
 
-class CadenceLookAndFeel : public juce::LookAndFeel_V4
+class ThinkinLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    CadenceLookAndFeel()
+    ThinkinLookAndFeel()
     {
         using namespace theme;
         setColourScheme ({ window, panel, panelLight, textDim, text, panelLight.brighter (0.2f), text,
@@ -106,4 +106,4 @@ public:
     juce::Font getLabelFont (juce::Label& l) override { return l.getFont(); }
 };
 
-} // namespace cadence
+} // namespace thinkin

@@ -2,7 +2,7 @@
 
 #include "../Engine/AudioEngine.h"
 
-namespace cadence::StemsIO
+namespace thinkin::StemsIO
 {
     // Adds one audio track per file. Files that carry a Broadcast WAV time
     // stamp keep their positions relative to each other (the earliest lands on

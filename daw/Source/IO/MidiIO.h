@@ -2,7 +2,7 @@
 
 #include "../Model/Project.h"
 
-namespace cadence::MidiIO
+namespace thinkin::MidiIO
 {
     struct ImportedTrack
     {

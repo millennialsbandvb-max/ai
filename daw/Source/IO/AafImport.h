@@ -3,7 +3,7 @@
 #include "../Engine/AudioFileCache.h"
 #include "../Model/Project.h"
 
-namespace cadence::AafImport
+namespace thinkin::AafImport
 {
     // True when this build includes AAF support.
     bool isAvailable();

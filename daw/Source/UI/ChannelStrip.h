@@ -2,7 +2,7 @@
 
 #include "EditorContext.h"
 
-namespace cadence
+namespace thinkin
 {
 
 // One mixer channel: instrument or input, audio effect slots, pan, fader,
@@ -49,4 +49,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChannelStrip)
 };
 
-} // namespace cadence
+} // namespace thinkin

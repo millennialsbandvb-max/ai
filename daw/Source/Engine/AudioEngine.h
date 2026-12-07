@@ -6,7 +6,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 
-namespace cadence
+namespace thinkin
 {
 
 // Plays the project. The message thread turns the model into an immutable
@@ -162,7 +162,7 @@ private:
     AudioFileCache fileCache;
     juce::AudioDeviceManager deviceManager;
     juce::MidiMessageCollector midiCollector;
-    juce::TimeSliceThread writerThread { "Cadence recorder" };
+    juce::TimeSliceThread writerThread { "thinkin recorder" };
 
     juce::CriticalSection callbackLock;
     std::unique_ptr<Snapshot> snapshot;   // guarded by callbackLock
@@ -198,4 +198,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioEngine)
 };
 
-} // namespace cadence
+} // namespace thinkin

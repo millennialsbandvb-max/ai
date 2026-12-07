@@ -3,7 +3,7 @@
 #include "../Engine/AudioFileCache.h"
 #include "../Model/Project.h"
 
-namespace cadence::LogicPackageImport
+namespace thinkin::LogicPackageImport
 {
     // EXPERIMENTAL. Logic's .logicx format is private and undocumented. This
     // reads only what can be read reliably:

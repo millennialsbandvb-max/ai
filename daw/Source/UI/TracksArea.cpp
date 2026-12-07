@@ -1,7 +1,7 @@
 #include "TracksArea.h"
 #include "CommandIDs.h"
 
-namespace cadence
+namespace thinkin
 {
 
 //==============================================================================
@@ -1243,4 +1243,4 @@ void TracksArea::filesDropped (const juce::StringArray& files, int x, int y)
         ctx.importFiles (files, beat, target);
 }
 
-} // namespace cadence
+} // namespace thinkin

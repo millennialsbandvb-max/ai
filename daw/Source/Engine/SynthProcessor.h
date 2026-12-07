@@ -2,7 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
-namespace cadence
+namespace thinkin
 {
 
 // The built-in software instrument: a small polyphonic subtractive synth, so
@@ -14,7 +14,7 @@ public:
 
     static constexpr const char* builtinId = "synth";
 
-    const juce::String getName() const override { return "Cadence Synth"; }
+    const juce::String getName() const override { return "thinkin Synth"; }
     void prepareToPlay (double sampleRate, int blockSize) override;
     void releaseResources() override {}
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -43,4 +43,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SynthProcessor)
 };
 
-} // namespace cadence
+} // namespace thinkin

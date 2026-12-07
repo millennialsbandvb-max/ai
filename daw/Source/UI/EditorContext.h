@@ -4,7 +4,7 @@
 #include "Theme.h"
 #include <set>
 
-namespace cadence
+namespace thinkin
 {
 
 // Waveform overviews for audio regions, one per file.
@@ -288,4 +288,4 @@ private:
     juce::Colour on;
 };
 
-} // namespace cadence
+} // namespace thinkin

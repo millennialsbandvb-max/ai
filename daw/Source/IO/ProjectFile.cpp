@@ -1,6 +1,6 @@
 #include "ProjectFile.h"
 
-namespace cadence::ProjectFile
+namespace thinkin::ProjectFile
 {
 
 static juce::File uniqueFileIn (const juce::File& folder, const juce::String& fileName)
@@ -58,7 +58,7 @@ bool save (Project& project, const juce::File& file, bool copyAudio, juce::Strin
     }
 
     auto* root = new juce::DynamicObject();
-    root->setProperty ("format", "cadence-project");
+    root->setProperty ("format", "thinkin-project");
     root->setProperty ("version", 1);
     root->setProperty ("name", project.name);
     root->setProperty ("bpm", project.bpm);
@@ -94,9 +94,9 @@ bool save (Project& project, const juce::File& file, bool copyAudio, juce::Strin
 bool load (Project& project, const juce::File& file, juce::String& error)
 {
     const auto v = juce::JSON::parse (file.loadFileAsString());
-    if (v["format"].toString() != "cadence-project")
+    if (const auto tag = v["format"].toString(); tag != "thinkin-project" && tag != "cadence-project")
     {
-        error = file.getFileName() + " is not a Cadence project.";
+        error = file.getFileName() + " is not a thinkin project.";
         return false;
     }
 
@@ -126,4 +126,4 @@ bool load (Project& project, const juce::File& file, juce::String& error)
     return true;
 }
 
-} // namespace cadence::ProjectFile
+} // namespace thinkin::ProjectFile

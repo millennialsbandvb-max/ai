@@ -2,9 +2,9 @@
 
 #include "../Model/Project.h"
 
-namespace cadence::ProjectFile
+namespace thinkin::ProjectFile
 {
-    constexpr const char* extension = ".cadproj";
+    constexpr const char* extension = ".thinkin";
 
     // Saves the project as JSON. Audio files outside the project folder are
     // copied into "<project folder>/Audio Files" when copyAudio is true.

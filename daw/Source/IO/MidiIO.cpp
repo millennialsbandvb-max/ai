@@ -1,6 +1,6 @@
 #include "MidiIO.h"
 
-namespace cadence::MidiIO
+namespace thinkin::MidiIO
 {
 
 static const char* majorKeys[] = { "Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#" };
@@ -222,4 +222,4 @@ bool write (const Project& project, const juce::File& file, juce::String& error)
     return true;
 }
 
-} // namespace cadence::MidiIO
+} // namespace thinkin::MidiIO

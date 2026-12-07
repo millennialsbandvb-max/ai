@@ -1,6 +1,6 @@
 #include "Plist.h"
 
-namespace cadence::Plist
+namespace thinkin::Plist
 {
 
 namespace
@@ -175,4 +175,4 @@ juce::var parse (const juce::File& file)
     return parse (data);
 }
 
-} // namespace cadence::Plist
+} // namespace thinkin::Plist

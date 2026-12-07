@@ -1,9 +1,9 @@
-# Cadence: a Logic-style DAW for Windows
+# thinkin: a Logic-style DAW for Windows
 
-Cadence is a music production app for PC laid out the way Logic users expect:
+thinkin is a music production app for PC laid out the way Logic users expect:
 control bar and LCD on top, inspector on the left, track headers and regions in
 the middle, and the mixer or piano roll at the bottom. The key commands are
-Logic's, with Ctrl in place of Cmd. Projects move between Cadence and Logic
+Logic's, with Ctrl in place of Cmd. Projects move between thinkin and Logic
 through formats both programs read and write.
 
 ![Tracks area](docs/arrange.png)
@@ -15,26 +15,26 @@ through formats both programs read and write.
 ## Getting it on your PC
 
 Every push that changes `daw/` builds Windows x64 on GitHub Actions
-("Build Cadence DAW" workflow). Download **Cadence-Windows-x64** from the run's
-artifacts, unzip it, and run `Cadence.exe`. It is a single file with no installer.
+("Build thinkin DAW" workflow). Download **thinkin-Windows-x64** from the run's
+artifacts, unzip it, and run `thinkin.exe`. It is a single file with no installer.
 
 Building yourself (Visual Studio 2022 with C++, CMake 3.22+, Git):
 
 ```
 cmake -S daw -B build -A x64
 cmake --build build --config Release
-build\CadenceDAW_artefacts\Release\Cadence.exe
+build\ThinkinDAW_artefacts\Release\thinkin.exe
 ```
 
 CMake downloads JUCE 8.0.4 and LibAAF. The same steps work on Linux and macOS.
 
-## Moving projects between Logic and Cadence
+## Moving projects between Logic and thinkin
 
 Logic's own `.logicx` format is private and undocumented, and it changes between
-Logic versions. No other program can open it reliably. Cadence therefore moves
+Logic versions. No other program can open it reliably. thinkin therefore moves
 projects through the formats Logic already imports and exports:
 
-| What | Logic → Cadence | Cadence → Logic |
+| What | Logic → thinkin | thinkin → Logic |
 | --- | --- | --- |
 | Audio tracks | Export All Tracks as Audio Files → **Import > Logic Export Folder** | **Export > All Tracks as Audio Files** → drag into Logic at bar 1 |
 | MIDI / instrument parts | Export Selection as MIDI File (same folder) | Written into the same export folder as one `.mid` |
@@ -42,22 +42,22 @@ projects through the formats Logic already imports and exports:
 | Audio edits: region positions, trims, fades, clip gain, volume, pan | Export Project as AAF File → **Import > AAF File** | not yet (see below) |
 | A `.logicx` copied from the Mac | **Import > Logic Project Package** (experimental) | – |
 
-**Logic → Cadence, step by step**
+**Logic → thinkin, step by step**
 
 1. In Logic: *File > Export > All Tracks as Audio Files*. Choose WAV, 24-bit,
    and a new folder.
 2. Select the MIDI regions, then *File > Export > Selection as MIDI File* into
    the same folder.
-3. Copy the folder to the PC. In Cadence: *File > Import > Logic Export Folder*.
+3. Copy the folder to the PC. In thinkin: *File > Import > Logic Export Folder*.
    Tempo, time signature and key come from the MIDI file, and every audio track
    starts at bar 1.
 
 For a session with edited audio, use *File > Export > Project as AAF File* in
-Logic instead and *File > Import > AAF File* in Cadence. Clips keep their
+Logic instead and *File > Import > AAF File* in thinkin. Clips keep their
 positions, trims, fades and gain, and tracks keep their volume and pan.
 Embedded audio is extracted into the project's `Audio Files` folder.
 
-**Cadence → Logic, step by step**
+**thinkin → Logic, step by step**
 
 1. *File > Export > All Tracks as Audio Files* (Shift+Ctrl+E). Every track,
    instruments included, becomes a WAV that starts at bar 1. The folder also
@@ -96,7 +96,7 @@ pull audio off a Mac project, not as a full transfer.
 - **Instruments and effects**: a built-in polyphonic synth, and VST3 instruments
   and effects (*Settings > Plug-in Manager* scans for them). Plugin state is
   saved with the project.
-- **Projects**: saved as `<Name>/<Name>.cadproj` (JSON) with an `Audio Files`
+- **Projects**: saved as `<Name>/<Name>.thinkin` (JSON) with an `Audio Files`
   folder. Audio dropped in from elsewhere is copied into it on save.
 - **Bounce**: mix to a 24-bit WAV (Ctrl+B).
 
@@ -118,7 +118,7 @@ pull audio off a Mac project, not as a full transfer.
 
 ## Not done yet
 
-- **AAF export** (Cadence → Logic with edits intact). Stems plus MIDI carry
+- **AAF export** (thinkin → Logic with edits intact). Stems plus MIDI carry
   everything across today, but each track arrives as one long file rather
   than separate regions.
 - **ASIO**. JUCE supports it, but the Steinberg ASIO SDK has to be added to
@@ -132,19 +132,19 @@ pull audio off a Mac project, not as a full transfer.
 
 ## Tests
 
-`CadenceTests` (built alongside the app) checks the parts that need no screen:
+`ThinkinTests` (built alongside the app) checks the parts that need no screen:
 undo, project save and load (plugin state included), MIDI round trips, stem
 export and re-import, mix bounce, the plist reader, the `.logicx` reader
 against a fixture, and AAF import against LibAAF's sample files (clip positions
 compared with LibAAF's expected output). The app also has a screenshot mode used
-by CI: `Cadence --screenshot out.png --view mixer` (add `--exercise` to run the
+by CI: `thinkin --screenshot out.png --view mixer` (add `--exercise` to run the
 editing commands on a demo song first).
 
 ## Licences
 
-Cadence is built on [JUCE](https://juce.com) (AGPLv3 or a commercial licence)
+thinkin is built on [JUCE](https://juce.com) (AGPLv3 or a commercial licence)
 and [LibAAF](https://github.com/agfline/LibAAF) (GPL-2.0-or-later). If you
-distribute Cadence builds, the AGPLv3 applies unless you hold a JUCE commercial
-licence. Build with `-DCADENCE_WITH_AAF=OFF` to leave LibAAF out.
-"Logic" and "Logic Pro" are trademarks of Apple Inc. Cadence is not affiliated
+distribute thinkin builds, the AGPLv3 applies unless you hold a JUCE commercial
+licence. Build with `-DTHINKIN_WITH_AAF=OFF` to leave LibAAF out.
+"Logic" and "Logic Pro" are trademarks of Apple Inc. thinkin is not affiliated
 with Apple.

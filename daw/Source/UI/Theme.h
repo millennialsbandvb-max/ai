@@ -2,7 +2,7 @@
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
-namespace cadence::theme
+namespace thinkin::theme
 {
     // A dark grey studio palette laid out the way Logic users expect.
     const juce::Colour window      { 0xff1c1c1e };

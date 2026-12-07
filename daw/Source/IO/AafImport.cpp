@@ -1,6 +1,6 @@
 #include "AafImport.h"
 
-#if CADENCE_WITH_AAF
+#if THINKIN_WITH_AAF
 extern "C"
 {
  #include <libaaf/AAFIface.h>
@@ -10,16 +10,16 @@ extern "C"
 }
 #endif
 
-namespace cadence::AafImport
+namespace thinkin::AafImport
 {
 
-#if ! CADENCE_WITH_AAF
+#if ! THINKIN_WITH_AAF
 
 bool isAvailable() { return false; }
 
 int import (Project&, AudioFileCache&, const juce::File&, juce::StringArray&, juce::String& error)
 {
-    error = "This build of Cadence was made without AAF support.";
+    error = "This build of thinkin was made without AAF support.";
     return 0;
 }
 
@@ -286,4 +286,4 @@ int import (Project& project, AudioFileCache& cache, const juce::File& aafFile, 
 
 #endif
 
-} // namespace cadence::AafImport
+} // namespace thinkin::AafImport

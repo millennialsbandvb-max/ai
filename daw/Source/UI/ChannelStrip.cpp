@@ -1,7 +1,7 @@
 #include "ChannelStrip.h"
 #include "../Engine/SynthProcessor.h"
 
-namespace cadence
+namespace thinkin
 {
 
 class ChannelStrip::SlotButton : public juce::Component
@@ -370,7 +370,7 @@ void ChannelStrip::showSlotMenu (int slotIndex, juce::Component& target)
         m.addSeparator();
     }
     if (wantInstrument)
-        m.addItem (10, "Cadence Synth (built-in)");
+        m.addItem (10, "thinkin Synth (built-in)");
 
     const auto types = ctx.engine.getPluginHost().getKnownPlugins().getTypes();
     std::map<juce::String, juce::PopupMenu> byMaker;
@@ -444,4 +444,4 @@ void ChannelStrip::loadIntoSlot (int slotIndex, const juce::String& builtinId, c
     ctx.openPluginWindow (*raw, t->name + ": " + slot.displayName());
 }
 
-} // namespace cadence
+} // namespace thinkin

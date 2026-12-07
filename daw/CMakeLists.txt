@@ -1,21 +1,21 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Cadence VERSION 0.1.0 LANGUAGES C CXX)
+project(thinkin VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-option(CADENCE_WITH_AAF   "Build AAF import (uses LibAAF, GPL-2.0-or-later)" ON)
-option(CADENCE_BUILD_TESTS "Build the command-line test runner" ON)
-option(CADENCE_BUILD_APP   "Build the Cadence application" ON)
-set(CADENCE_JUCE_DIR   "" CACHE PATH "Use a local JUCE checkout instead of downloading it")
-set(CADENCE_LIBAAF_DIR "" CACHE PATH "Use a local LibAAF checkout instead of downloading it")
+option(THINKIN_WITH_AAF   "Build AAF import (uses LibAAF, GPL-2.0-or-later)" ON)
+option(THINKIN_BUILD_TESTS "Build the command-line test runner" ON)
+option(THINKIN_BUILD_APP   "Build the thinkin application" ON)
+set(THINKIN_JUCE_DIR   "" CACHE PATH "Use a local JUCE checkout instead of downloading it")
+set(THINKIN_LIBAAF_DIR "" CACHE PATH "Use a local LibAAF checkout instead of downloading it")
 
 include(FetchContent)
 
 # ---------------------------------------------------------------- JUCE
-if(CADENCE_JUCE_DIR)
-    add_subdirectory(${CADENCE_JUCE_DIR} juce-build)
+if(THINKIN_JUCE_DIR)
+    add_subdirectory(${THINKIN_JUCE_DIR} juce-build)
 else()
     FetchContent_Declare(juce
         GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
@@ -25,12 +25,12 @@ else()
 endif()
 
 # ---------------------------------------------------------------- LibAAF
-if(CADENCE_WITH_AAF)
+if(THINKIN_WITH_AAF)
     include(cmake/LibAAF.cmake)
 endif()
 
 # ---------------------------------------------------------------- shared code
-set(CADENCE_CORE_SOURCES
+set(THINKIN_CORE_SOURCES
     Source/Model/Project.cpp
     Source/Engine/AudioEngine.cpp
     Source/Engine/AudioFileCache.cpp
@@ -43,7 +43,7 @@ set(CADENCE_CORE_SOURCES
     Source/IO/LogicPackageImport.cpp
     Source/IO/Plist.cpp)
 
-set(CADENCE_JUCE_MODULES
+set(THINKIN_JUCE_MODULES
     juce::juce_audio_utils
     juce::juce_audio_processors
     juce::juce_audio_devices
@@ -51,7 +51,7 @@ set(CADENCE_JUCE_MODULES
     juce::juce_dsp
     juce::juce_gui_extra)
 
-set(CADENCE_DEFINITIONS
+set(THINKIN_DEFINITIONS
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_PLUGINHOST_VST3=1
@@ -64,29 +64,29 @@ set(CADENCE_DEFINITIONS
     JUCE_MODAL_LOOPS_PERMITTED=1
     JUCE_STRICT_REFCOUNTEDPOINTER=1)
 
-function(cadence_configure target)
-    target_sources(${target} PRIVATE ${CADENCE_CORE_SOURCES})
+function(thinkin_configure target)
+    target_sources(${target} PRIVATE ${THINKIN_CORE_SOURCES})
     target_include_directories(${target} PRIVATE Source)
-    target_compile_definitions(${target} PRIVATE ${CADENCE_DEFINITIONS})
-    target_link_libraries(${target} PRIVATE ${CADENCE_JUCE_MODULES}
+    target_compile_definitions(${target} PRIVATE ${THINKIN_DEFINITIONS})
+    target_link_libraries(${target} PRIVATE ${THINKIN_JUCE_MODULES}
         juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
-    if(CADENCE_WITH_AAF)
-        target_compile_definitions(${target} PRIVATE CADENCE_WITH_AAF=1)
-        target_link_libraries(${target} PRIVATE cadence_libaaf)
+    if(THINKIN_WITH_AAF)
+        target_compile_definitions(${target} PRIVATE THINKIN_WITH_AAF=1)
+        target_link_libraries(${target} PRIVATE thinkin_libaaf)
     endif()
 endfunction()
 
 # ---------------------------------------------------------------- the app
-if(CADENCE_BUILD_APP)
-juce_add_gui_app(CadenceDAW
-    PRODUCT_NAME "Cadence"
-    COMPANY_NAME "Cadence"
+if(THINKIN_BUILD_APP)
+juce_add_gui_app(ThinkinDAW
+    PRODUCT_NAME "thinkin"
+    COMPANY_NAME "thinkin"
     VERSION ${PROJECT_VERSION}
-    DOCUMENT_EXTENSIONS cadproj
+    DOCUMENT_EXTENSIONS thinkin
     NEEDS_CURL FALSE
     NEEDS_WEB_BROWSER FALSE)
 
-target_sources(CadenceDAW PRIVATE
+target_sources(ThinkinDAW PRIVATE
     Source/Main.cpp
     Source/UI/MainComponent.cpp
     Source/UI/ControlBar.cpp
@@ -95,21 +95,21 @@ target_sources(CadenceDAW PRIVATE
     Source/UI/Inspector.cpp
     Source/UI/Mixer.cpp
     Source/UI/PianoRoll.cpp)
-cadence_configure(CadenceDAW)
-target_compile_definitions(CadenceDAW PRIVATE
-    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:CadenceDAW,JUCE_PRODUCT_NAME>"
-    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:CadenceDAW,JUCE_VERSION>")
+thinkin_configure(ThinkinDAW)
+target_compile_definitions(ThinkinDAW PRIVATE
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:ThinkinDAW,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:ThinkinDAW,JUCE_VERSION>")
 endif()
 
 # ---------------------------------------------------------------- tests
-if(CADENCE_BUILD_TESTS)
-    juce_add_console_app(CadenceTests PRODUCT_NAME "CadenceTests")
-    target_sources(CadenceTests PRIVATE Tests/TestMain.cpp)
-    cadence_configure(CadenceTests)
-    target_compile_definitions(CadenceTests PRIVATE
-        CADENCE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests/data")
-    if(CADENCE_WITH_AAF)
-        target_compile_definitions(CadenceTests PRIVATE
-            CADENCE_LIBAAF_TEST_DIR="${CADENCE_LIBAAF_SOURCE}/test/aaf")
+if(THINKIN_BUILD_TESTS)
+    juce_add_console_app(ThinkinTests PRODUCT_NAME "ThinkinTests")
+    target_sources(ThinkinTests PRIVATE Tests/TestMain.cpp)
+    thinkin_configure(ThinkinTests)
+    target_compile_definitions(ThinkinTests PRIVATE
+        THINKIN_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests/data")
+    if(THINKIN_WITH_AAF)
+        target_compile_definitions(ThinkinTests PRIVATE
+            THINKIN_LIBAAF_TEST_DIR="${THINKIN_LIBAAF_SOURCE}/test/aaf")
     endif()
 endif()

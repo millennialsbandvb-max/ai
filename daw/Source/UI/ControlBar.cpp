@@ -2,7 +2,7 @@
 #include "CommandIDs.h"
 #include "../IO/MidiIO.h"
 
-namespace cadence
+namespace thinkin
 {
 
 // The display in the middle of the control bar: position, tempo, signature, key.
@@ -291,4 +291,4 @@ void ControlBar::resized()
     }
 }
 
-} // namespace cadence
+} // namespace thinkin

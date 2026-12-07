@@ -1,7 +1,7 @@
 #include "StemsIO.h"
 #include "MidiIO.h"
 
-namespace cadence::StemsIO
+namespace thinkin::StemsIO
 {
 
 bool isAudioFile (const juce::File& f)
@@ -101,7 +101,7 @@ static std::unique_ptr<juce::AudioFormatWriter> createWav (const juce::File& fil
     }
     juce::WavAudioFormat wav;
     // Time reference 0 = bar 1, so tools that read BWF stamps line the files up.
-    auto metadata = juce::WavAudioFormat::createBWAVMetadata ("Exported from Cadence", "Cadence", {},
+    auto metadata = juce::WavAudioFormat::createBWAVMetadata ("Exported from thinkin", "thinkin", {},
                                                              juce::Time::getCurrentTime(), 0, {});
     std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), sampleRate, 2,
                                                                           bits, metadata, 0));
@@ -213,4 +213,4 @@ bool bounceMix (Project& project, AudioEngine& engine, const juce::File& file, i
     return ok;
 }
 
-} // namespace cadence::StemsIO
+} // namespace thinkin::StemsIO

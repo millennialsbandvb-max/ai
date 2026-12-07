@@ -2,7 +2,7 @@
 
 #include "ChannelStrip.h"
 
-namespace cadence
+namespace thinkin
 {
 
 // The mixer: one channel strip per track, Stereo Out on the right.
@@ -26,4 +26,4 @@ private:
     std::unique_ptr<ChannelStrip> master;
 };
 
-} // namespace cadence
+} // namespace thinkin

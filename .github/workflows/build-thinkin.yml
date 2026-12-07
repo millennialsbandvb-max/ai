@@ -1,10 +1,10 @@
-name: Build Cadence DAW
+name: Build thinkin DAW
 on:
   workflow_dispatch:
   push:
     paths:
       - 'daw/**'
-      - '.github/workflows/build-cadence.yml'
+      - '.github/workflows/build-thinkin.yml'
 
 jobs:
   windows:
@@ -16,18 +16,18 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Run tests
-        run: build\CadenceTests_artefacts\Release\CadenceTests.exe
+        run: build\ThinkinTests_artefacts\Release\ThinkinTests.exe
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force package | Out-Null
-          Copy-Item build\CadenceDAW_artefacts\Release\Cadence.exe package\
+          Copy-Item build\ThinkinDAW_artefacts\Release\thinkin.exe package\
           Copy-Item daw\README.md package\README.md
-          Compress-Archive -Path package\* -DestinationPath Cadence-Windows-x64.zip
+          Compress-Archive -Path package\* -DestinationPath thinkin-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Cadence-Windows-x64
-          path: Cadence-Windows-x64.zip
+          name: thinkin-Windows-x64
+          path: thinkin-Windows-x64.zip
 
   linux-tests:
     runs-on: ubuntu-latest
@@ -43,14 +43,14 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Run tests
-        run: build/CadenceTests_artefacts/Release/CadenceTests
+        run: build/ThinkinTests_artefacts/Release/ThinkinTests
       - name: Exercise the UI and take screenshots
         run: |
           for v in arrange mixer pianoroll; do
-            xvfb-run -a -s "-screen 0 1700x1100x24" build/CadenceDAW_artefacts/Release/Cadence --screenshot shot-$v.png --view $v
+            xvfb-run -a -s "-screen 0 1700x1100x24" build/ThinkinDAW_artefacts/Release/thinkin --screenshot shot-$v.png --view $v
           done
-          xvfb-run -a -s "-screen 0 1700x1100x24" build/CadenceDAW_artefacts/Release/Cadence --screenshot shot-exercise.png --exercise
+          xvfb-run -a -s "-screen 0 1700x1100x24" build/ThinkinDAW_artefacts/Release/thinkin --screenshot shot-exercise.png --exercise
       - uses: actions/upload-artifact@v4
         with:
-          name: Cadence-screenshots
+          name: thinkin-screenshots
           path: shot-*.png

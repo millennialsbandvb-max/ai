@@ -1,4 +1,4 @@
-// Command-line checks for the parts of Cadence that do not need a screen or an
+// Command-line checks for the parts of thinkin that do not need a screen or an
 // audio device: the model, undo, project files, MIDI, stems, AAF and the
 // Logic package reader. Exit code 0 means every check passed.
 
@@ -12,7 +12,7 @@
 #include "IO/StemsIO.h"
 #include <iostream>
 
-using namespace cadence;
+using namespace thinkin;
 
 static int failures = 0, checks = 0;
 
@@ -20,7 +20,7 @@ static int failures = 0, checks = 0;
 #define CHECK_NEAR(a, b, tol) do { ++checks; const double va = (a), vb = (b); if (std::abs (va - vb) > (tol)) { ++failures; \
     std::cout << "  FAIL " << __FILE__ << ":" << __LINE__ << "  " #a " = " << va << ", expected " << vb << "\n"; } } while (0)
 
-static juce::File dataDir() { return juce::File (CADENCE_TEST_DATA_DIR); }
+static juce::File dataDir() { return juce::File (THINKIN_TEST_DATA_DIR); }
 
 static juce::File writeSine (const juce::File& f, double seconds, double freq, double sr = 48000.0, int channels = 2)
 {
@@ -175,7 +175,7 @@ static void testProjectFile (const juce::File& temp)
     if (synth != nullptr)
         synth->params.getParameter ("cutoff")->setValueNotifyingHost (0.25f);
 
-    auto file = temp.getChildFile ("My Song").getChildFile ("My Song.cadproj");
+    auto file = temp.getChildFile ("My Song").getChildFile ("My Song.thinkin");
     juce::String error;
     CHECK (ProjectFile::save (p, file, true, error));
     CHECK (file.existsAsFile());
@@ -316,8 +316,8 @@ static void testAaf (const juce::File& temp)
         std::cout << "  (built without AAF)\n";
         return;
     }
-#ifdef CADENCE_LIBAAF_TEST_DIR
-    const juce::File dir (CADENCE_LIBAAF_TEST_DIR);
+#ifdef THINKIN_LIBAAF_TEST_DIR
+    const juce::File dir (THINKIN_LIBAAF_TEST_DIR);
     int filesTried = 0, filesWithClips = 0;
     for (auto name : { "PT_PCM_Internal.aaf", "PR_WAV_Internal.aaf", "PR_AIFF_Internal.aaf",
                        "PT_WAV_External_same_directory.aaf", "PT_WAV_External_sub_directory.aaf",
@@ -329,7 +329,7 @@ static void testAaf (const juce::File& temp)
             continue;
         ++filesTried;
         Project p;
-        p.projectFile = temp.getChildFile ("aaf-" + f.getFileNameWithoutExtension()).getChildFile ("x.cadproj");
+        p.projectFile = temp.getChildFile ("aaf-" + f.getFileNameWithoutExtension()).getChildFile ("x.thinkin");
         AudioFileCache cache;
         juce::StringArray log;
         juce::String error;
@@ -380,7 +380,7 @@ int main (int argc, char** argv)
 {
     juce::ignoreUnused (argc, argv);
     juce::ScopedJuceInitialiser_GUI init;   // processors need the message manager
-    auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("cadence-tests");
+    auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("thinkin-tests");
     temp.deleteRecursively();
     temp.createDirectory();
 

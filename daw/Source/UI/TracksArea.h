@@ -2,7 +2,7 @@
 
 #include "EditorContext.h"
 
-namespace cadence
+namespace thinkin
 {
 
 // The main window's arrangement: tracks area menu bar, track headers, ruler
@@ -78,4 +78,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TracksArea)
 };
 
-} // namespace cadence
+} // namespace thinkin

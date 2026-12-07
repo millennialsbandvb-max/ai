@@ -2,7 +2,7 @@
 
 #include "ChannelStrip.h"
 
-namespace cadence
+namespace thinkin
 {
 
 // Left-hand panel: region parameters on top, then the selected track's
@@ -39,4 +39,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Inspector)
 };
 
-} // namespace cadence
+} // namespace thinkin

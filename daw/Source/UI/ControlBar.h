@@ -2,7 +2,7 @@
 
 #include "EditorContext.h"
 
-namespace cadence
+namespace thinkin
 {
 
 // The strip across the top: view buttons, transport, the LCD and master volume.
@@ -47,4 +47,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ControlBar)
 };
 
-} // namespace cadence
+} // namespace thinkin

@@ -6,7 +6,7 @@
 #include "PianoRoll.h"
 #include "TracksArea.h"
 
-namespace cadence
+namespace thinkin
 {
 
 class MainComponent : public juce::Component,
@@ -96,4 +96,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };
 
-} // namespace cadence
+} // namespace thinkin

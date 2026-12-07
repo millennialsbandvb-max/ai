@@ -6,7 +6,7 @@
 #include <memory>
 #include <vector>
 
-namespace cadence
+namespace thinkin
 {
 
 //==============================================================================
@@ -140,7 +140,7 @@ public:
 
     std::vector<std::unique_ptr<Track>> tracks;
 
-    // Folder the project lives in ("<folder>/<name>.cadproj").
+    // Folder the project lives in ("<folder>/<name>.thinkin").
     juce::File projectFile;
     juce::File getAudioFilesFolder() const;   // "<folder>/Audio Files"
 
@@ -204,4 +204,4 @@ Region regionFromVar (const juce::var& v, const juce::File& baseFolder);
 juce::String pathRelativeTo (const juce::File& f, const juce::File& base);
 juce::File resolvePath (const juce::String& path, const juce::File& base);
 
-} // namespace cadence
+} // namespace thinkin

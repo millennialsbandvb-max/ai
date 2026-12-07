@@ -4,14 +4,14 @@
 #include "IO/ProjectFile.h"
 #include <iostream>
 
-namespace cadence
+namespace thinkin
 {
 
 class MainWindow : public juce::DocumentWindow
 {
 public:
     MainWindow (juce::ApplicationCommandManager& commands)
-        : DocumentWindow ("Cadence", theme::window, DocumentWindow::allButtons)
+        : DocumentWindow ("thinkin", theme::window, DocumentWindow::allButtons)
     {
         setUsingNativeTitleBar (true);
         main = new MainComponent (commands);
@@ -43,7 +43,7 @@ public:
     MainComponent* main = nullptr;
 };
 
-class CadenceApplication : public juce::JUCEApplication, private juce::Timer
+class ThinkinApplication : public juce::JUCEApplication, private juce::Timer
 {
 public:
     const juce::String getApplicationName() override    { return JUCE_APPLICATION_NAME_STRING; }
@@ -133,12 +133,12 @@ private:
         quit();   // screenshot mode never asks to save
     }
 
-    CadenceLookAndFeel lookAndFeel;
+    ThinkinLookAndFeel lookAndFeel;
     juce::ApplicationCommandManager commands;
     std::unique_ptr<MainWindow> window;
     juce::File screenshotFile;
 };
 
-} // namespace cadence
+} // namespace thinkin
 
-START_JUCE_APPLICATION (cadence::CadenceApplication)
+START_JUCE_APPLICATION (thinkin::ThinkinApplication)

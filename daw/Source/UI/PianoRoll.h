@@ -2,7 +2,7 @@
 
 #include "EditorContext.h"
 
-namespace cadence
+namespace thinkin
 {
 
 // Note editor for one MIDI region (the one double-clicked in the tracks area).
@@ -67,4 +67,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRoll)
 };
 
-} // namespace cadence
+} // namespace thinkin

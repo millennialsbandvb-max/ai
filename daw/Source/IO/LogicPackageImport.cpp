@@ -2,7 +2,7 @@
 #include "Plist.h"
 #include "StemsIO.h"
 
-namespace cadence::LogicPackageImport
+namespace thinkin::LogicPackageImport
 {
 
 bool looksLikeLogicPackage (const juce::File& f)
@@ -162,4 +162,4 @@ Result import (Project& project, AudioFileCache& cache, const juce::File& packag
     return result;
 }
 
-} // namespace cadence::LogicPackageImport
+} // namespace thinkin::LogicPackageImport

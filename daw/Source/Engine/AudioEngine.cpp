@@ -2,7 +2,7 @@
 #include "SynthProcessor.h"
 #include <set>
 
-namespace cadence
+namespace thinkin
 {
 
 AudioEngine::AudioEngine (Project& p, PluginHost& host)
@@ -633,7 +633,7 @@ void AudioEngine::startRecording()
         auto stream = take->file.createOutputStream();
         if (stream == nullptr)
             continue;
-        auto metadata = juce::WavAudioFormat::createBWAVMetadata ("Recorded in Cadence", "Cadence", {},
+        auto metadata = juce::WavAudioFormat::createBWAVMetadata ("Recorded in thinkin", "thinkin", {},
                                                                  juce::Time::getCurrentTime(),
                                                                  publishedPosition.load(), {});
         std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), sampleRate,
@@ -868,4 +868,4 @@ bool AudioEngine::render (const RenderOptions& options, juce::AudioFormatWriter&
     return ok;
 }
 
-} // namespace cadence
+} // namespace thinkin

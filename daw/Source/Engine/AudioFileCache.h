@@ -4,7 +4,7 @@
 #include <map>
 #include <memory>
 
-namespace cadence
+namespace thinkin
 {
 
 // Loads audio files into memory, converted to the engine's sample rate.
@@ -32,4 +32,4 @@ private:
     std::map<juce::String, Buffer> cache;
 };
 
-} // namespace cadence
+} // namespace thinkin

@@ -1,6 +1,6 @@
 #include "Mixer.h"
 
-namespace cadence
+namespace thinkin
 {
 
 Mixer::Mixer (EditorContext& c) : ctx (c)
@@ -59,4 +59,4 @@ void Mixer::resized()
         channelStrips[i]->setBounds (i * ChannelStrip::preferredWidth, 0, ChannelStrip::preferredWidth, h);
 }
 
-} // namespace cadence
+} // namespace thinkin

@@ -1,6 +1,6 @@
 #include "SynthProcessor.h"
 
-namespace cadence
+namespace thinkin
 {
 
 namespace
@@ -103,7 +103,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SynthProcessor::createLayout
 
 SynthProcessor::SynthProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      params (*this, nullptr, "CadenceSynth", createLayout())
+      params (*this, nullptr, "ThinkinSynth", createLayout())
 {
     for (int i = 0; i < 16; ++i)
         synth.addVoice (new SynthVoice (params));
@@ -138,4 +138,4 @@ void SynthProcessor::setStateInformation (const void* data, int size)
         params.replaceState (juce::ValueTree::fromXml (*xml));
 }
 
-} // namespace cadence
+} // namespace thinkin

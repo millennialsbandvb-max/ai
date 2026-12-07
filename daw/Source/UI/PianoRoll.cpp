@@ -1,6 +1,6 @@
 #include "PianoRoll.h"
 
-namespace cadence
+namespace thinkin
 {
 
 static bool isBlackKey (int note)
@@ -520,4 +520,4 @@ bool PianoRoll::keyPressed (const juce::KeyPress& key)
     return false;
 }
 
-} // namespace cadence
+} // namespace thinkin

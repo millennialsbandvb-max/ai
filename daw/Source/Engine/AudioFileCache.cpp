@@ -1,6 +1,6 @@
 #include "AudioFileCache.h"
 
-namespace cadence
+namespace thinkin
 {
 
 AudioFileCache::AudioFileCache()
@@ -73,4 +73,4 @@ void AudioFileCache::purgeUnused()
     }
 }
 
-} // namespace cadence
+} // namespace thinkin

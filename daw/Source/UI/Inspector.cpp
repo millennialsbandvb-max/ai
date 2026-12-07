@@ -1,6 +1,6 @@
 #include "Inspector.h"
 
-namespace cadence
+namespace thinkin
 {
 
 Inspector::Inspector (EditorContext& c) : ctx (c)
@@ -178,4 +178,4 @@ void Inspector::resized()
     masterStrip->setBounds (strips.removeFromLeft (w));
 }
 
-} // namespace cadence
+} // namespace thinkin
