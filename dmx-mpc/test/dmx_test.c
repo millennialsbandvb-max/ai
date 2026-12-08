@@ -147,6 +147,9 @@ int main(int argc, char **argv) {
     press("Key >");   /* C#3 */
     press("Store Faders");
     disp("Look Values", t); CHECK(!strcmp(t, "20=200"), "stored: %s", t);
+    wait_frames();
+    CHECK(last_packet(0, ch) && ch[19] == 0, "after Store the faders let go: dark until the note (%d)", ch[19]);
+    disp("Fader 4 Value", t); CHECK(!strcmp(t, "--"), "fader 4 released: %s", t);
     press("Release Faders");
     note(1, 61, 127); wait_frames();
     CHECK(last_packet(0, ch) && ch[19] == 200, "the stored look plays: %d", ch[19]);

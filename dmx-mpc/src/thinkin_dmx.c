@@ -534,6 +534,9 @@ static void store_faders(Plugin *s, int add) {   /* (mu held) */
     }
     for (int a = 0; a < g->n; a++) for (int b = a + 1; b < g->n; b++)   /* (in channel order) */
         if (g->ch[b] < g->ch[a]) { unsigned short c = g->ch[a]; unsigned char v = g->v[a]; g->ch[a] = g->ch[b]; g->v[a] = g->v[b]; g->ch[b] = c; g->v[b] = v; }
+    /* then the faders let go (they'd hold the look on over everything): the look lights only while its note plays */
+    for (int c = 0; c < NCH; c++) s->live[c] = -1;
+    faders_show(s);
     look_text(s);
 }
 
