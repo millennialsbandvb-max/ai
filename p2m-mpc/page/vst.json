@@ -1,0 +1,9 @@
+{
+  "name": "Pitch to MIDI",
+  "vendor": "Other Things",
+  "uid": "P2MI",
+  "version": 1000,
+  "so": "Pitch-to-MIDI.so",
+  "params": "params.json",
+  "layout": "layout.conf"
+}

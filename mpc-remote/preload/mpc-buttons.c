@@ -27,6 +27,7 @@ typedef struct _snd_seq_port_subscribe snd_seq_port_subscribe_t;
 typedef struct { unsigned char client, port; } snd_seq_addr_t;
 void extmidi_panel(snd_rawmidi_t *in);   /* extmidi.c: never copy the panel's input to our plugins */
 void extmidi_panel_port(int client, int port);
+void p2m_ensure(void);   /* p2m.c */
 /* the parts of alsa-lib used here, looked up when first needed: MPC links libasound, but this library is also loaded
  * into the programs the launcher runs on the way to MPC (systemd-inhibit), which don't */
 static int (*p_snd_rawmidi_close)(snd_rawmidi_t *);
@@ -254,6 +255,7 @@ int snd_seq_query_next_client(snd_seq_t *seq, snd_seq_client_info_t *info) {
     if (!real) real = (int (*)(snd_seq_t *, snd_seq_client_info_t *))dlsym(RTLD_NEXT, "snd_seq_query_next_client");
     if (!real) return -38;
     int r;
+    if (alsa_ok()) p2m_ensure();   /* (p2m.c: the "Pitch to MIDI" input, made before MPC's first look at its devices) */
     if (virt_client < 0 && !alsa_ok()) return real(seq, info);
     while ((r = real(seq, info)) >= 0) {
         const int c = p_snd_seq_client_info_get_client(info);

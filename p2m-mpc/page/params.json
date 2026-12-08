@@ -1,0 +1,17 @@
+{
+  "name": "Pitch to MIDI",
+  "params": [
+    {"key": "status", "name": "Status", "min": 0, "max": 1, "display": "string", "type": "stepper"},
+    {"key": "note", "name": "Note", "min": 0, "max": 1, "display": "string", "type": "stepper"},
+    {"key": "sens", "name": "Sensitivity", "min": -70, "max": -20, "default": -48, "unit": "dB"},
+    {"key": "transpose", "name": "Transpose", "min": -24, "max": 24, "default": 0, "unit": "st"},
+    {"key": "low", "name": "Lowest Note", "min": 0, "max": 127, "default": 28},
+    {"key": "high", "name": "Highest Note", "min": 0, "max": 127, "default": 96},
+    {"key": "channel", "name": "MIDI Channel", "min": 1, "max": 16, "default": 1},
+    {"key": "vel_mode", "name": "Velocity", "options": ["Dynamic", "Fixed"], "default": 0},
+    {"key": "vel", "name": "Fixed Velocity", "min": 1, "max": 127, "default": 100},
+    {"key": "bend", "name": "Pitch Bend", "options": ["Off", "2 st", "12 st"], "default": 0},
+    {"key": "audio", "name": "Audio", "options": ["Thru", "Mute"], "default": 0},
+    {"key": "panic", "name": "All Notes Off", "options": ["Off", "On"], "momentary": true}
+  ]
+}
