@@ -1,0 +1,707 @@
+/* thinkin DMX: the DMX lighting of thinkin (the user's Logic-like DAW for PC, daw/Source/Dmx/ on the
+ * claude/eager-bohr-uraleq branch) as an MPC instrument plugin. Put it on a plugin track and the track's notes switch
+ * on "looks", exactly as thinkin's DMX piano roll does:
+ *   - every key (MIDI note 0..127) is a group of channel values (channel 1..512, value 0..255): a look;
+ *   - while a note plays, its look is on, scaled by velocity; looks merge highest-takes-precedence;
+ *   - 16 live faders (pages of 16 channels) override everything until released; Store Faders puts the set faders
+ *     into the selected key's look (Add Faders adds them to it), Show lights the selected key's look while editing;
+ *   - the frame goes out about 40 times a second to an Enttec DMX USB Pro (thinkin's box; label 6 "Output Only Send
+ *     DMX Packet", FTDI serial: /dev/ttyUSB*), or (ours) a plain FTDI "Open DMX" cable (250 kbaud, break, raw);
+ *     unplugged boxes are picked up again every 2 s.
+ * Looks come from thinkin itself: Import reads a .thinkin project (plain JSON, "format": "thinkin-project") from any
+ * drive and takes a DMX track's "dmxGroups" ({note, name, values: [[ch, v], ...]}). The looks are saved with the
+ * MPC project (the plugin's chunk). The timeline lanes of thinkin are MPC's own automation of the 16 faders.
+ * Our own code (C port of thinkin's DmxOutput). Silent audio out (an instrument with no sound). */
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "vocal_core.h"
+#include "../../t3k-mpc/src/t3k_json.h"
+
+#define NCH 512
+#define NKEYS 128
+#define NFAD 16
+#define NPAGES (NCH / NFAD)
+#define MAXPORTS 16
+#define MAXPROJ 200
+#define MAXTRK 32
+
+static const char *const BOXES[] = {"USB Pro", "Open DMX"};
+enum {
+    kStatus, kKey, kKeyPrev, kKeyNext, kLearn, kShow, kStore, kAdd, kClear, kInfo1, kInfo2,
+    kPage, kPagePrev, kPageNext, kRelease, kFad0, kFc0 = kFad0 + NFAD, kFv0 = kFc0 + NFAD,
+    kPort = kFv0 + NFAD, kPortPrev, kPortNext, kBox, kSent1, kSent2,
+    kProj, kProjPrev, kProjNext, kTrack, kTrackPrev, kTrackNext, kImport, kIStat, kNumParams
+};
+#define RO(k, n) PRESET(k, n)   /* a read-only text (the page's readouts) */
+static ParamDef P[kNumParams] = {
+    [kStatus] = RO("status", "Status"),
+    [kKey] = PRESET("key", "Key"), [kKeyPrev] = BUTTON("key_prev", "Key <"), [kKeyNext] = BUTTON("key_next", "Key >"),
+    [kLearn] = TOGGLE("learn", "Learn Key", 0), [kShow] = TOGGLE("show", "Show Look", 0),
+    [kStore] = BUTTON("store", "Store Faders"), [kAdd] = BUTTON("add", "Add Faders"), [kClear] = BUTTON("clear", "Clear Key"),
+    [kInfo1] = RO("info1", "Look"), [kInfo2] = RO("info2", "Look Values"),
+    [kPage] = PRESET("page", "Fader Page"), [kPagePrev] = BUTTON("page_prev", "Fader Page <"),
+    [kPageNext] = BUTTON("page_next", "Fader Page >"), [kRelease] = BUTTON("release", "Release Faders"),
+    [kPort] = PRESET("port", "Port"), [kPortPrev] = BUTTON("port_prev", "Port <"), [kPortNext] = BUTTON("port_next", "Port >"),
+    [kBox] = OPT("box", "Box", BOXES, 0), [kSent1] = RO("sent1", "Out 1-8"), [kSent2] = RO("sent2", "Out 9-16"),
+    [kProj] = PRESET("proj", "Project"), [kProjPrev] = BUTTON("proj_prev", "Project <"), [kProjNext] = BUTTON("proj_next", "Project >"),
+    [kTrack] = PRESET("track", "DMX Track"), [kTrackPrev] = BUTTON("track_prev", "DMX Track <"),
+    [kTrackNext] = BUTTON("track_next", "DMX Track >"), [kImport] = BUTTON("import", "Import Looks"), [kIStat] = RO("istat", "Import"),
+};
+static char PKEYS[3][NFAD][8], PNAMES[3][NFAD][16];
+static void fill_params(void) {   /* the faders, their channel numbers and values */
+    for (int k = 0; k < NFAD; k++) {
+        snprintf(PKEYS[0][k], 8, "f_%d", k + 1); snprintf(PNAMES[0][k], 16, "Fader %d", k + 1);
+        snprintf(PKEYS[1][k], 8, "fc_%d", k + 1); snprintf(PNAMES[1][k], 16, "Fader %d Ch", k + 1);
+        snprintf(PKEYS[2][k], 8, "fv_%d", k + 1); snprintf(PNAMES[2][k], 16, "Fader %d Value", k + 1);
+        P[kFad0 + k] = (ParamDef)LIN(PKEYS[0][k], PNAMES[0][k], 0, 1, 0, "");
+        P[kFc0 + k] = (ParamDef)RO(PKEYS[1][k], PNAMES[1][k]);
+        P[kFv0 + k] = (ParamDef)RO(PKEYS[2][k], PNAMES[2][k]);
+    }
+}
+static int is_text(int i) {
+    return i == kStatus || i == kInfo1 || i == kInfo2 || i == kSent1 || i == kSent2 || i == kIStat || (i >= kFc0 && i < kPort);
+}
+
+typedef struct { char name[48]; int n; unsigned short ch[NCH]; unsigned char v[NCH]; } Look;
+typedef struct { char name[48]; int node, nlooks; } DTrack;
+
+typedef struct {
+    AEffect fx;
+    audioMasterCallback master;
+    float norm[kNumParams];
+    volatile unsigned char automate[kNumParams], repaint[kNumParams];
+    volatile int update_display;
+    pthread_mutex_t mu;          /* looks, live, ports, texts, the import */
+    pthread_t th;
+    volatile int run, started;
+    Look looks[NKEYS];
+    int live[NCH];               /* -1 released, else 0..255 */
+    volatile float held[NKEYS];  /* velocity 0..1 while the note is down */
+    volatile unsigned char hit[NKEYS];   /* a note that went on (shown at least once even if it's already off) */
+    volatile float hitv[NKEYS];
+    int key, page, port, nports;
+    char ports[MAXPORTS][128];    /* [0] Auto, [1] Off, then the found ones */
+    char port_name[128];          /* the chosen one (saved), "Auto" or "Off" */
+    double ports_at;
+    char status[200], sent[2][96], istat[200];
+    unsigned char frame[NCH];
+    /* the import */
+    char proj[MAXPROJ][256];
+    int nproj, cur_proj;
+    double proj_at;
+    char *text; JDoc doc;
+    DTrack trk[MAXTRK];
+    int ntrk, cur_trk;
+} Plugin;
+
+static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
+static void note_name(int n, char *t, int max) {
+    static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    snprintf(t, (size_t)max, "%s%d", N[(n & 127) % 12], (n & 127) / 12 - 2);   /* (thinkin and Logic: middle C, 60, is C3) */
+}
+static void text_changed(Plugin *s, int i) { s->repaint[i] = 2; s->update_display = 1; }
+static void look_text(Plugin *s) { text_changed(s, kInfo1); text_changed(s, kInfo2); s->automate[kKey] = 1; }
+static void set_stepper(Plugin *s, int i, int idx, int n) {
+    s->norm[i] = n > 1 ? (float)idx / (float)(n - 1) : 0;
+    s->automate[i] = 1;
+    s->update_display = 1;
+}
+static void faders_show(Plugin *s) {   /* the 16 faders follow the page (mu held) */
+    for (int k = 0; k < NFAD; k++) {
+        const int v = s->live[s->page * NFAD + k];
+        s->norm[kFad0 + k] = v < 0 ? 0 : (float)(v + 1) / 256.0f;
+        s->automate[kFad0 + k] = 1;
+        text_changed(s, kFc0 + k); text_changed(s, kFv0 + k);
+    }
+    set_stepper(s, kPage, s->page, NPAGES);
+}
+static void set_key(Plugin *s, int k) {
+    if (k < 0 || k >= NKEYS) return;
+    s->key = k;
+    set_stepper(s, kKey, k, NKEYS);
+    look_text(s);
+}
+
+/* ---- serial: an Enttec DMX USB Pro (as thinkin), or an Open DMX cable ---------------------------------------- */
+struct termios2_ { tcflag_t c_iflag, c_oflag, c_cflag, c_lflag; cc_t c_line; cc_t c_cc[19]; speed_t c_ispeed, c_ospeed; };
+#define TCGETS2_ _IOR('T', 0x2A, struct termios2_)
+#define TCSETS2_ _IOW('T', 0x2B, struct termios2_)
+static int serial_open(const char *path, int box) {
+    const int f = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK);
+    if (f < 0) return -1;
+    fcntl(f, F_SETFL, 0);   /* blocking writes from here on */
+    struct termios tio;
+    if (tcgetattr(f, &tio) == 0) {
+        cfmakeraw(&tio);
+        cfsetospeed(&tio, B57600); cfsetispeed(&tio, B57600);
+        if (box == 1) tio.c_cflag |= CSTOPB;   /* Open DMX: 8N2 */
+        tio.c_cflag |= CLOCAL | CREAD;
+        tcsetattr(f, TCSANOW, &tio);
+        if (box == 1) {   /* 250 kbaud (not a standard rate: termios2 BOTHER) */
+            struct termios2_ t2;
+            if (ioctl(f, TCGETS2_, &t2) == 0) {
+                t2.c_cflag &= ~0010017u; t2.c_cflag |= 0010000u;   /* ~CBAUD, BOTHER */
+                t2.c_ispeed = t2.c_ospeed = 250000;
+                ioctl(f, TCSETS2_, &t2);
+            }
+        }
+    }
+    return f;
+}
+static int write_all(int f, const unsigned char *p, size_t n) {
+    while (n > 0) {
+        const ssize_t w = write(f, p, n);
+        if (w <= 0) { if (w < 0 && errno == EINTR) continue; return 0; }
+        p += w; n -= (size_t)w;
+    }
+    return 1;
+}
+/* thinkin's enttecPacket: 0x7E, label 6, length (513) lo/hi, start code 0, the 512 channels, 0xE7 */
+static size_t enttec_packet(const unsigned char *f, unsigned char *p) {
+    const int len = NCH + 1;
+    p[0] = 0x7E; p[1] = 6; p[2] = (unsigned char)(len & 0xff); p[3] = (unsigned char)(len >> 8); p[4] = 0;
+    memcpy(p + 5, f, NCH);
+    p[5 + NCH] = 0xE7;
+    return NCH + 6;
+}
+static int send_frame(int f, int box, const unsigned char *frame) {
+    unsigned char pk[NCH + 8];
+    if (box == 0) return write_all(f, pk, enttec_packet(frame, pk));
+    /* Open DMX: break (>= 88 us), mark after break, start code + 512 channels */
+    if (ioctl(f, TIOCSBRK, 0) == 0) { usleep(120); ioctl(f, TIOCCBRK, 0); usleep(16); }
+    pk[0] = 0;
+    memcpy(pk + 1, frame, NCH);
+    const int ok = write_all(f, pk, NCH + 1);
+    tcdrain(f);
+    return ok;
+}
+static void scan_ports(Plugin *s) {   /* (mu held) */
+    int n = 2;
+    snprintf(s->ports[0], 128, "Auto"); snprintf(s->ports[1], 128, "Off");
+    DIR *d = opendir("/dev");
+    if (d) {
+        struct dirent *e;
+        char found[MAXPORTS][128]; int nf = 0;
+        while ((e = readdir(d)) && nf < MAXPORTS - 3)
+            if (!strncmp(e->d_name, "ttyUSB", 6) || !strncmp(e->d_name, "ttyACM", 6)) snprintf(found[nf++], 128, "/dev/%.100s", e->d_name);
+        closedir(d);
+        for (int a = 0; a < nf; a++) for (int b = a + 1; b < nf; b++) if (strcmp(found[b], found[a]) < 0) { char t[128]; memcpy(t, found[a], 128); memcpy(found[a], found[b], 128); memcpy(found[b], t, 128); }
+        for (int a = 0; a < nf; a++) memcpy(s->ports[n++], found[a], 128);
+    }
+    const char *extra = getenv("DMX_PORT");   /* (tests: a file stands in for the box) */
+    if (extra && *extra && n < MAXPORTS) snprintf(s->ports[n++], 128, "%s", extra);
+    s->nports = n;
+    s->port = 0;
+    for (int i = 0; i < n; i++) if (!strcmp(s->ports[i], s->port_name)) s->port = i;
+    if (s->port == 0 && strcmp(s->port_name, "Auto")) {   /* the saved one isn't there now: keep its name */
+        if (n < MAXPORTS) { memcpy(s->ports[n], s->port_name, 128); s->port = n; s->nports = ++n; }
+    }
+    s->ports_at = now_s();
+}
+
+/* ---- the frame: thinkin's render + renderNotes + preview + live faders ---------------------------------------- */
+static void render(Plugin *s, unsigned char *out) {   /* (mu held) */
+    memset(out, 0, NCH);
+    for (int n = 0; n < NKEYS; n++) {
+        float vel = s->held[n];
+        if (s->hit[n]) { if (s->hitv[n] > vel) vel = s->hitv[n]; s->hit[n] = 0; }
+        if (vel <= 0) continue;
+        const Look *g = &s->looks[n];
+        for (int k = 0; k < g->n; k++) {
+            const int v = (int)lrintf((float)g->v[k] * vel), c = g->ch[k] - 1;
+            if (c >= 0 && c < NCH && v > out[c]) out[c] = (unsigned char)(v > 255 ? 255 : v);
+        }
+    }
+    if (s->norm[kShow] > 0.5f) {   /* the selected key's look while editing (thinkin's preview) */
+        const Look *g = &s->looks[s->key];
+        for (int k = 0; k < g->n; k++) { const int c = g->ch[k] - 1; if (c >= 0 && c < NCH && g->v[k] > out[c]) out[c] = g->v[k]; }
+    }
+    for (int c = 0; c < NCH; c++) if (s->live[c] >= 0) out[c] = (unsigned char)s->live[c];
+}
+static void *out_thread(void *arg) {
+    Plugin *s = (Plugin *)arg;
+    int fd = -1, box_open = -1;
+    char open_name[128] = "";
+    double retry = 0, texts = 0;
+    while (s->run) {
+        unsigned char frame[NCH];
+        pthread_mutex_lock(&s->mu);
+        render(s, frame);
+        memcpy(s->frame, frame, NCH);
+        const double t = now_s();
+        if (t - s->ports_at > 2) scan_ports(s);
+        char want[128] = "";
+        if (!strcmp(s->port_name, "Auto")) { if (s->nports > 2) memcpy(want, s->ports[2], 128); }
+        else if (strcmp(s->port_name, "Off")) memcpy(want, s->port_name, 128);
+        const int box = option_of(s->norm[kBox], 2);
+        pthread_mutex_unlock(&s->mu);
+
+        char st[200] = "";
+        if (fd >= 0 && (strcmp(want, open_name) || box != box_open)) { close(fd); fd = -1; retry = 0; }
+        if (fd < 0 && want[0] && t - retry > 2) {   /* (plugged back in: picked up again) */
+            retry = t;
+            fd = serial_open(want, box);
+            if (fd >= 0) { memcpy(open_name, want, 128); box_open = box; }
+        }
+        if (fd >= 0 && !send_frame(fd, box, frame)) { close(fd); fd = -1; retry = t; snprintf(st, sizeof st, "%s stopped answering (unplugged?). Trying again...", open_name); }
+        else if (fd >= 0) snprintf(st, sizeof st, "Sending to %s (%s)", open_name, BOXES[box]);
+        else if (!strcmp(s->port_name, "Off")) snprintf(st, sizeof st, "Output off");
+        else if (!want[0]) snprintf(st, sizeof st, "No DMX box found: plug in an Enttec DMX USB Pro");
+        else snprintf(st, sizeof st, "Could not open %s", want);
+
+        if (t - texts > 0.2) {   /* the readouts, 5 times a second at most */
+            texts = t;
+            char a[96], b[96];
+            int n = snprintf(a, sizeof a, "1-8:");
+            for (int c = 0; c < 8; c++) n += snprintf(a + n, sizeof a - (size_t)n, " %d", frame[c]);
+            n = snprintf(b, sizeof b, "9-16:");
+            for (int c = 8; c < 16; c++) n += snprintf(b + n, sizeof b - (size_t)n, " %d", frame[c]);
+            pthread_mutex_lock(&s->mu);
+            if (strcmp(st, s->status)) { snprintf(s->status, sizeof s->status, "%s", st); text_changed(s, kStatus); }
+            if (strcmp(a, s->sent[0])) { snprintf(s->sent[0], sizeof s->sent[0], "%s", a); text_changed(s, kSent1); }
+            if (strcmp(b, s->sent[1])) { snprintf(s->sent[1], sizeof s->sent[1], "%s", b); text_changed(s, kSent2); }
+            pthread_mutex_unlock(&s->mu);
+        }
+        usleep(25000);   /* about 40 frames a second, as thinkin */
+    }
+    if (fd >= 0) close(fd);
+    return NULL;
+}
+
+/* ---- the import: .thinkin projects on the drives -------------------------------------------------------------- */
+static void find_proj(Plugin *s, const char *dir, int depth) {
+    if (depth > 4 || s->nproj >= MAXPROJ) return;
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) && s->nproj < MAXPROJ) {
+        if (e->d_name[0] == '.') continue;   /* (also macOS's "._" files) */
+        char p[256];
+        if (snprintf(p, sizeof p, "%s/%s", dir, e->d_name) >= (int)sizeof p) continue;
+        const size_t l = strlen(e->d_name);
+        struct stat st;
+        if (stat(p, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) find_proj(s, p, depth + 1);
+        else if (l > 8 && !strcasecmp(e->d_name + l - 8, ".thinkin")) memcpy(s->proj[s->nproj++], p, 256);
+    }
+    closedir(d);
+}
+static void scan_proj(Plugin *s) {   /* (mu held) */
+    if (now_s() - s->proj_at < 3 && s->proj_at > 0) return;
+    char cur[256] = "";
+    if (s->cur_proj >= 0 && s->cur_proj < s->nproj) memcpy(cur, s->proj[s->cur_proj], 256);
+    s->nproj = 0;
+    const char *root = getenv("DMX_PROJECTS");   /* (tests) */
+    if (root) find_proj(s, root, 0);
+    else { find_proj(s, "/media", 0); find_proj(s, "/sdcard", 1); find_proj(s, "/data/other-things/dmx", 1); }
+    for (int a = 0; a < s->nproj; a++) for (int b = a + 1; b < s->nproj; b++)
+        if (strcasecmp(strrchr(s->proj[b], '/'), strrchr(s->proj[a], '/')) < 0) { char t[256]; memcpy(t, s->proj[a], 256); memcpy(s->proj[a], s->proj[b], 256); memcpy(s->proj[b], t, 256); }
+    s->cur_proj = -1;
+    for (int i = 0; i < s->nproj; i++) if (cur[0] && !strcmp(cur, s->proj[i])) s->cur_proj = i;
+    s->proj_at = now_s();
+}
+static void collect_tracks(Plugin *s, int node, int depth) {   /* every object with a "dmxGroups" array */
+    if (node < 0 || depth > 8 || s->ntrk >= MAXTRK) return;
+    const JNode *n = &s->doc.n[node];
+    if (n->type == JT_OBJ) {
+        const int g = jp_get(&s->doc, node, "dmxGroups");
+        if (g >= 0 && s->doc.n[g].type == JT_ARR) {
+            DTrack *t = &s->trk[s->ntrk++];
+            jp_str(&s->doc, jp_get(&s->doc, node, "name"), t->name, sizeof t->name);
+            if (!t->name[0]) snprintf(t->name, sizeof t->name, "DMX %d", s->ntrk);
+            t->node = node; t->nlooks = jp_len(&s->doc, g);
+            return;
+        }
+    }
+    if (n->type == JT_OBJ || n->type == JT_ARR)
+        for (int k = n->first; k >= 0; k = s->doc.n[k].next) collect_tracks(s, k, depth + 1);
+}
+static const char *base_name(const char *p) { const char *b = strrchr(p, '/'); return b ? b + 1 : p; }
+static void open_proj(Plugin *s, int i) {   /* (mu held) */
+    if (i < 0 || i >= s->nproj) return;
+    jp_free(&s->doc); free(s->text); s->text = NULL; s->ntrk = 0; s->cur_trk = -1;
+    s->cur_proj = i;
+    FILE *f = fopen(s->proj[i], "rb");
+    long len = 0;
+    if (f && fseek(f, 0, SEEK_END) == 0 && (len = ftell(f)) > 0 && len < 64L << 20 && fseek(f, 0, SEEK_SET) == 0) {
+        s->text = malloc((size_t)len + 1);
+        if (s->text && fread(s->text, 1, (size_t)len, f) == (size_t)len) s->text[len] = 0;
+        else { free(s->text); s->text = NULL; }
+    }
+    if (f) fclose(f);
+    if (!s->text || jp_parse(&s->doc, s->text, (int)len) < 0) snprintf(s->istat, sizeof s->istat, "Could not read %s", base_name(s->proj[i]));
+    else {
+        collect_tracks(s, 0, 0);
+        if (!s->ntrk) snprintf(s->istat, sizeof s->istat, "%s has no DMX looks", base_name(s->proj[i]));
+        else { s->cur_trk = 0; snprintf(s->istat, sizeof s->istat, "%s: %d DMX track%s. Pick one, then Import", base_name(s->proj[i]), s->ntrk, s->ntrk > 1 ? "s" : ""); }
+    }
+    set_stepper(s, kProj, i, s->nproj);
+    set_stepper(s, kTrack, s->cur_trk < 0 ? 0 : s->cur_trk, s->ntrk);
+    text_changed(s, kIStat);
+}
+static void do_import(Plugin *s) {   /* (mu held) thinkin's readTrackFields for dmxGroups */
+    if (s->cur_trk < 0 || s->cur_trk >= s->ntrk) { snprintf(s->istat, sizeof s->istat, "Pick a thinkin project first"); text_changed(s, kIStat); return; }
+    const DTrack *t = &s->trk[s->cur_trk];
+    const int arr = jp_get(&s->doc, t->node, "dmxGroups");
+    int got = 0;
+    memset(s->looks, 0, sizeof s->looks);
+    for (int k = 0; k < jp_len(&s->doc, arr); k++) {
+        const int gv = jp_at(&s->doc, arr, k);
+        long note = jp_num(&s->doc, jp_get(&s->doc, gv, "note"));
+        note = note < 0 ? 0 : note > 127 ? 127 : note;
+        Look *g = &s->looks[note];
+        jp_str(&s->doc, jp_get(&s->doc, gv, "name"), g->name, sizeof g->name);
+        g->n = 0;
+        const int vals = jp_get(&s->doc, gv, "values");
+        for (int j = 0; j < jp_len(&s->doc, vals) && g->n < NCH; j++) {
+            const int pr = jp_at(&s->doc, vals, j);
+            long ch = jp_num(&s->doc, jp_at(&s->doc, pr, 0)), v = jp_num(&s->doc, jp_at(&s->doc, pr, 1));
+            ch = ch < 1 ? 1 : ch > NCH ? NCH : ch; v = v < 0 ? 0 : v > 255 ? 255 : v;
+            int at = g->n;
+            for (int q = 0; q < g->n; q++) if (g->ch[q] == ch) at = q;
+            g->ch[at] = (unsigned short)ch; g->v[at] = (unsigned char)v;
+            if (at == g->n) g->n++;
+        }
+        got++;
+    }
+    snprintf(s->istat, sizeof s->istat, "Imported %d look%s from %s / %s", got, got == 1 ? "" : "s", base_name(s->proj[s->cur_proj]), t->name);
+    text_changed(s, kIStat);
+    look_text(s);
+}
+
+/* ---- looks from the faders (thinkin's Store Faders / Add Faders) --------------------------------------------- */
+static void store_faders(Plugin *s, int add) {   /* (mu held) */
+    Look *g = &s->looks[s->key];
+    if (!add) g->n = 0;
+    for (int c = 0; c < NCH; c++) {
+        if (s->live[c] < 0) continue;
+        int at = g->n;
+        for (int q = 0; q < g->n; q++) if (g->ch[q] == c + 1) at = q;
+        g->ch[at] = (unsigned short)(c + 1); g->v[at] = (unsigned char)s->live[c];
+        if (at == g->n) g->n++;
+    }
+    for (int a = 0; a < g->n; a++) for (int b = a + 1; b < g->n; b++)   /* (in channel order) */
+        if (g->ch[b] < g->ch[a]) { unsigned short c = g->ch[a]; unsigned char v = g->v[a]; g->ch[a] = g->ch[b]; g->v[a] = g->v[b]; g->ch[b] = c; g->v[b] = v; }
+    look_text(s);
+}
+
+/* ---- the host side ------------------------------------------------------------------------------------------- */
+static void process(AEffect *e, float **in, float **out, int32_t n) {
+    Plugin *s = (Plugin *)e->object;
+    (void)in;
+    if (s->master) {
+        for (int i = 0; i < kNumParams; i++)
+            if (s->repaint[i] == 2) {   /* (a tiny change first, so MPC repaints the text) */
+                s->repaint[i] = 1;
+                s->master(e, audioMasterAutomate, i, 0, NULL, s->norm[i] > 0.5f ? 0.999f : 0.001f);
+            } else if (s->repaint[i] == 1 || s->automate[i]) {
+                s->repaint[i] = s->automate[i] = 0;
+                s->master(e, audioMasterAutomate, i, 0, NULL, s->norm[i]);
+                s->update_display = 1;
+            }
+        if (s->update_display) { s->update_display = 0; s->master(e, audioMasterUpdateDisplay, 0, 0, NULL, 0); }
+    }
+    for (int c = 0; c < 2; c++) if (out && out[c]) memset(out[c], 0, (size_t)n * sizeof(float));   /* (no sound) */
+}
+
+static void step_list(Plugin *s, int which, int dir) {   /* (mu held) the < > arrows */
+    if (which == kKey) set_key(s, (s->key + dir + NKEYS) % NKEYS);
+    else if (which == kPage) { s->page = (s->page + dir + NPAGES) % NPAGES; faders_show(s); }
+    else if (which == kPort) {
+        scan_ports(s);
+        s->port = (s->port + dir + s->nports) % s->nports;
+        memcpy(s->port_name, s->ports[s->port], 128);
+        set_stepper(s, kPort, s->port, s->nports);
+    } else if (which == kProj) {
+        scan_proj(s);
+        if (s->nproj) open_proj(s, s->cur_proj < 0 ? (dir > 0 ? 0 : s->nproj - 1) : (s->cur_proj + dir + s->nproj) % s->nproj);
+    } else if (which == kTrack && s->ntrk) {
+        s->cur_trk = (s->cur_trk + dir + s->ntrk) % s->ntrk;
+        set_stepper(s, kTrack, s->cur_trk, s->ntrk);
+        snprintf(s->istat, sizeof s->istat, "%s / %s: %d looks. Import to use them", base_name(s->proj[s->cur_proj]), s->trk[s->cur_trk].name, s->trk[s->cur_trk].nlooks);
+        text_changed(s, kIStat);
+    }
+}
+static int count_of(Plugin *s, int which) {
+    return which == kKey ? NKEYS : which == kPage ? NPAGES : which == kPort ? s->nports : which == kProj ? s->nproj : s->ntrk;
+}
+static int current_of(Plugin *s, int which) {
+    return which == kKey ? s->key : which == kPage ? s->page : which == kPort ? s->port : which == kProj ? s->cur_proj : s->cur_trk;
+}
+static void setParameter(AEffect *e, int32_t i, float v) {
+    Plugin *s = (Plugin *)e->object;
+    if (i < 0 || i >= kNumParams || is_text(i)) return;
+    v = clampf(v, 0, 1);
+    pthread_mutex_lock(&s->mu);
+    static const int STEPPERS[] = {kKey, kPage, kPort, kProj, kTrack};
+    for (int k = 0; k < 5; k++) {
+        const int st = STEPPERS[k];
+        if (i == st + 1 || i == st + 2) {   /* the arrows (momentary) */
+            if (v > 0.5f) step_list(s, st, i == st + 1 ? -1 : 1);
+            s->norm[i] = 0;
+            goto out;
+        }
+        if (i == st) {   /* exact: a project restoring (nothing to do: the chunk has it); a Q-Link nudge steps one */
+            const int n = count_of(s, st);
+            const float pos = v * (float)(n > 1 ? n - 1 : 1), cur = (float)current_of(s, st);
+            if (fabsf(pos - roundf(pos)) > 0.001f && fabsf(pos - cur) < 1.5f) step_list(s, st, pos > cur ? 1 : -1);
+            else s->automate[i] = 1;   /* (stays where it is) */
+            goto out;
+        }
+    }
+    if (i >= kFad0 && i < kFad0 + NFAD) {   /* a live fader: the bottom is "released" */
+        const int step = (int)lrintf(v * 256), c = s->page * NFAD + (i - kFad0);
+        s->live[c] = step <= 0 ? -1 : step - 1;
+        s->norm[i] = v;
+        text_changed(s, kFv0 + (i - kFad0));
+        goto out;
+    }
+    switch (i) {
+    case kStore: case kAdd: if (v > 0.5f) store_faders(s, i == kAdd); s->norm[i] = 0; break;
+    case kClear: if (v > 0.5f) { s->looks[s->key].n = 0; s->looks[s->key].name[0] = 0; look_text(s); } s->norm[i] = 0; break;
+    case kRelease: if (v > 0.5f) { for (int c = 0; c < NCH; c++) s->live[c] = -1; faders_show(s); } s->norm[i] = 0; break;
+    case kImport: if (v > 0.5f) do_import(s); s->norm[i] = 0; break;
+    default:
+        s->norm[i] = snap(&P[i], v, s->norm[i]);
+        s->update_display = 1;
+    }
+out:
+    pthread_mutex_unlock(&s->mu);
+}
+static float getParameter(AEffect *e, int32_t i) { Plugin *s = (Plugin *)e->object; return i >= 0 && i < kNumParams ? s->norm[i] : 0; }
+
+static void look_summary(const Look *g, int key, char *t1, char *t2, int max) {
+    char nn[12];
+    note_name(key, nn, sizeof nn);
+    if (!g->n) { snprintf(t1, (size_t)max, "%s: empty%s%s", nn, g->name[0] ? " - " : "", g->name); snprintf(t2, (size_t)max, "Set faders, then Store Faders"); return; }
+    snprintf(t1, (size_t)max, "%s: %s%s%d channel%s", nn, g->name, g->name[0] ? " - " : "", g->n, g->n == 1 ? "" : "s");
+    int n = 0;
+    t2[0] = 0;
+    for (int k = 0; k < g->n && n < max - 12; k++) n += snprintf(t2 + n, (size_t)(max - n), "%s%d=%d", k ? " " : "", g->ch[k], g->v[k]);
+    if (n >= max - 12 && g->n > 0) snprintf(t2 + n, (size_t)(max - n), " ...");
+}
+static void display(Plugin *s, int i, char *t, int max) {
+    pthread_mutex_lock(&s->mu);
+    char a[96], b[96];
+    switch (i) {
+    case kStatus: snprintf(t, (size_t)max, "%s", s->status); break;
+    case kKey: { char nn[12]; note_name(s->key, nn, sizeof nn); snprintf(t, (size_t)max, "%s%s%s", nn, s->looks[s->key].name[0] ? "  " : "", s->looks[s->key].name); break; }
+    case kInfo1: look_summary(&s->looks[s->key], s->key, t, b, max); break;
+    case kInfo2: look_summary(&s->looks[s->key], s->key, a, t, max); break;
+    case kPage: snprintf(t, (size_t)max, "Ch %d-%d", s->page * NFAD + 1, s->page * NFAD + NFAD); break;
+    case kPort: snprintf(t, (size_t)max, "%s", s->port_name); break;
+    case kSent1: snprintf(t, (size_t)max, "%s", s->sent[0]); break;
+    case kSent2: snprintf(t, (size_t)max, "%s", s->sent[1]); break;
+    case kProj: snprintf(t, (size_t)max, "%s", s->cur_proj >= 0 && s->cur_proj < s->nproj ? base_name(s->proj[s->cur_proj]) : "Pick a .thinkin project"); break;
+    case kTrack: snprintf(t, (size_t)max, "%s", s->cur_trk >= 0 && s->cur_trk < s->ntrk ? s->trk[s->cur_trk].name : "-"); break;
+    case kIStat: snprintf(t, (size_t)max, "%s", s->istat); break;
+    case kLearn: snprintf(t, (size_t)max, "%s", s->norm[i] > 0.5f ? "Play a note" : "Off"); break;
+    default:
+        if (i >= kFad0 && i < kFad0 + NFAD) { const int v = s->live[s->page * NFAD + i - kFad0]; if (v < 0) snprintf(t, (size_t)max, "--"); else snprintf(t, (size_t)max, "%d", v); }
+        else if (i >= kFc0 && i < kFc0 + NFAD) snprintf(t, (size_t)max, "%d", s->page * NFAD + i - kFc0 + 1);
+        else if (i >= kFv0 && i < kFv0 + NFAD) { const int v = s->live[s->page * NFAD + i - kFv0]; if (v < 0) snprintf(t, (size_t)max, "--"); else snprintf(t, (size_t)max, "%d", v); }
+        else if (i == kKeyPrev || i == kPagePrev || i == kPortPrev || i == kProjPrev || i == kTrackPrev) snprintf(t, (size_t)max, "<");
+        else if (i == kKeyNext || i == kPageNext || i == kPortNext || i == kProjNext || i == kTrackNext) snprintf(t, (size_t)max, ">");
+        else pdisplay(&P[i], s->norm[i], t);
+    }
+    pthread_mutex_unlock(&s->mu);
+}
+
+/* the chunk: "TDMX1", settings, then the looks ("g <note> <n> <ch>:<v>... |<name>") */
+static char *chunk_buf;
+static int get_chunk(Plugin *s, void **out) {
+    pthread_mutex_lock(&s->mu);
+    size_t cap = 4096 + (size_t)NKEYS * 64;
+    for (int k = 0; k < NKEYS; k++) cap += (size_t)s->looks[k].n * 9;
+    free(chunk_buf);
+    chunk_buf = malloc(cap);
+    if (!chunk_buf) { pthread_mutex_unlock(&s->mu); return 0; }
+    size_t n = (size_t)snprintf(chunk_buf, cap, "TDMX1\nport %s\nbox %d\nkey %d\npage %d\n", s->port_name, option_of(s->norm[kBox], 2), s->key, s->page);
+    for (int k = 0; k < NKEYS; k++) {
+        const Look *g = &s->looks[k];
+        if (!g->n && !g->name[0]) continue;
+        n += (size_t)snprintf(chunk_buf + n, cap - n, "g %d %d", k, g->n);
+        for (int j = 0; j < g->n; j++) n += (size_t)snprintf(chunk_buf + n, cap - n, " %d:%d", g->ch[j], g->v[j]);
+        char nm[48];
+        snprintf(nm, sizeof nm, "%s", g->name);
+        for (char *c = nm; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
+        n += (size_t)snprintf(chunk_buf + n, cap - n, " |%s\n", nm);
+    }
+    pthread_mutex_unlock(&s->mu);
+    *out = chunk_buf;
+    return (int)n;
+}
+static void set_chunk(Plugin *s, const char *p, int len) {
+    if (!p || len < 6 || memcmp(p, "TDMX1\n", 6)) return;
+    char *t = malloc((size_t)len + 1);
+    if (!t) return;
+    memcpy(t, p, (size_t)len); t[len] = 0;
+    pthread_mutex_lock(&s->mu);
+    memset(s->looks, 0, sizeof s->looks);
+    for (char *line = strtok(t + 6, "\n"); line; line = strtok(NULL, "\n")) {
+        int a, b;
+        if (!strncmp(line, "port ", 5)) { snprintf(s->port_name, sizeof s->port_name, "%s", line + 5); }
+        else if (sscanf(line, "box %d", &a) == 1) s->norm[kBox] = a ? 1.0f : 0.0f;
+        else if (sscanf(line, "key %d", &a) == 1 && a >= 0 && a < NKEYS) s->key = a;
+        else if (sscanf(line, "page %d", &a) == 1 && a >= 0 && a < NPAGES) s->page = a;
+        else if (sscanf(line, "g %d %d", &a, &b) == 2 && a >= 0 && a < NKEYS) {
+            Look *g = &s->looks[a];
+            char *q = line + 2;
+            strtol(q, &q, 10); strtol(q, &q, 10);
+            while (g->n < NCH) {
+                while (*q == ' ') q++;
+                int ch, v, used = 0;
+                if (sscanf(q, "%d:%d%n", &ch, &v, &used) != 2) break;
+                if (ch >= 1 && ch <= NCH && v >= 0 && v <= 255) { g->ch[g->n] = (unsigned short)ch; g->v[g->n] = (unsigned char)v; g->n++; }
+                q += used;
+            }
+            char *bar = strchr(q, '|');
+            if (bar) snprintf(g->name, sizeof g->name, "%s", bar + 1);
+        }
+    }
+    scan_ports(s);
+    set_stepper(s, kPort, s->port, s->nports);
+    set_stepper(s, kKey, s->key, NKEYS);
+    faders_show(s);
+    look_text(s);
+    s->automate[kBox] = 1;
+    pthread_mutex_unlock(&s->mu);
+    free(t);
+}
+
+static void midi(Plugin *s, const unsigned char *m) {
+    const int st = m[0] & 0xf0, d1 = m[1] & 0x7f, d2 = m[2] & 0x7f;
+    if (st == 0x90 && d2 > 0) {
+        s->hitv[d1] = (float)d2 / 127.0f; s->hit[d1] = 1; s->held[d1] = (float)d2 / 127.0f;
+        if (s->norm[kLearn] > 0.5f) {   /* Learn Key: the note played picks the key to edit */
+            pthread_mutex_lock(&s->mu);
+            s->norm[kLearn] = 0; s->automate[kLearn] = 1;
+            set_key(s, d1);
+            pthread_mutex_unlock(&s->mu);
+        }
+    } else if (st == 0x80 || st == 0x90) s->held[d1] = 0;
+    else if (st == 0xb0 && (d1 == 120 || d1 == 123)) for (int k = 0; k < NKEYS; k++) s->held[k] = 0;   /* all notes off */
+}
+
+static intptr_t dispatcher(AEffect *e, int32_t op, int32_t idx, intptr_t val, void *p, float opt) {
+    Plugin *s = (Plugin *)e->object;
+    (void)opt;
+    switch (op) {
+    case effOpen: return 1;
+    case effClose:
+        if (s->started) { s->run = 0; pthread_join(s->th, NULL); }
+        jp_free(&s->doc); free(s->text);
+        pthread_mutex_destroy(&s->mu);
+        free(s);
+        return 1;
+    case effGetParamName: if (idx >= 0 && idx < kNumParams) copy_str(p, P[idx].name, 32); return 1;
+    case effGetParamLabel: copy_str(p, "", 8); return 1;
+    case effGetParamDisplay: if (idx >= 0 && idx < kNumParams) { char t[80] = {0}; display(s, idx, t, 73); copy_str(p, t, 73); } return 1;
+    case effCanBeAutomated: return idx >= 0 && idx < kNumParams && !is_text(idx);
+    case effGetPlugCategory: return 2;   /* kPlugCategSynth */
+    case effGetEffectName: case effGetProductString: copy_str(p, "thinkin DMX", 32); return 1;
+    case effGetVendorString: copy_str(p, VC_VENDOR, 32); return 1;
+    case effGetVendorVersion: return 1000;
+    case effGetVstVersion: return 2400;
+    case effSetSampleRate: case effSetBlockSize: return 1;
+    case effMainsChanged: if (!val) for (int k = 0; k < NKEYS; k++) s->held[k] = 0; return 1;
+    case effGetChunk: return p ? get_chunk(s, (void **)p) : 0;
+    case effSetChunk: set_chunk(s, (const char *)p, (int)val); return 1;
+    case effProcessEvents: {
+        const VstEvents *ev = (const VstEvents *)p;
+        for (int k = 0; ev && k < ev->numEvents; k++)
+            if (ev->events[k] && ev->events[k]->type == 1) midi(s, ev->events[k]->midiData);
+        return 1;
+    }
+    case effCanDo: return p && (!strcmp((const char *)p, "receiveVstEvents") || !strcmp((const char *)p, "receiveVstMidiEvent")) ? 1 : -1;
+    default: return 0;
+    }
+}
+
+/* full-page lists: Keys, Fader Pages, Ports, Projects, DMX Tracks */
+static const int LIST_PARAM[] = {kKey, kPage, kPort, kProj, kTrack};
+static int dmx_pick(AEffect *e, int list, int op, int i, char *out, int max) {
+    Plugin *s = (Plugin *)e->object;
+    const int w = LIST_PARAM[list];
+    pthread_mutex_lock(&s->mu);
+    if (op == PL_COUNT && w == kProj) scan_proj(s);
+    if (op == PL_COUNT && w == kPort && now_s() - s->ports_at > 1) scan_ports(s);
+    int r = 0;
+    if (op == PL_COUNT) r = count_of(s, w);
+    else if (op == PL_CURRENT) r = current_of(s, w);
+    else if (op == PL_NAME && i >= 0 && i < count_of(s, w)) {
+        if (w == kKey) {
+            char nn[12]; note_name(i, nn, sizeof nn);
+            const Look *g = &s->looks[i];
+            if (g->n) snprintf(out, (size_t)max, "%s  %s%s(%d)", nn, g->name, g->name[0] ? " " : "", g->n);
+            else snprintf(out, (size_t)max, "%s", nn);
+        } else if (w == kPage) snprintf(out, (size_t)max, "Ch %d-%d", i * NFAD + 1, i * NFAD + NFAD);
+        else if (w == kPort) snprintf(out, (size_t)max, "%s", s->ports[i]);
+        else if (w == kProj) snprintf(out, (size_t)max, "%s", base_name(s->proj[i]));
+        else snprintf(out, (size_t)max, "%s (%d)", s->trk[i].name, s->trk[i].nlooks);
+    } else if (op == PL_CHOOSE && i >= 0 && i < count_of(s, w)) {
+        if (w == kKey) set_key(s, i);
+        else if (w == kPage) { s->page = i; faders_show(s); }
+        else if (w == kPort) { s->port = i; memcpy(s->port_name, s->ports[i], 128); set_stepper(s, kPort, i, s->nports); }
+        else if (w == kProj) open_proj(s, i);
+        else { s->cur_trk = i - 1; step_list(s, kTrack, 1); }
+    }
+    pthread_mutex_unlock(&s->mu);
+    return r;
+}
+static const char *const LIST_KEYS[] = {"key", "page", "port", "proj", "track"};
+static const char *const LIST_TITLES[] = {"Keys", "Fader Pages", "DMX Ports", "thinkin Projects", "DMX Tracks"};
+static const PickLists LISTS = {5, LIST_KEYS, LIST_TITLES, dmx_pick, 0};
+
+static AEffect *make(audioMasterCallback master) {
+    fill_params();
+    Plugin *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
+    s->master = master;
+    pthread_mutex_init(&s->mu, NULL);
+    for (int i = 0; i < kNumParams; i++) s->norm[i] = pn(&P[i], P[i].def);
+    for (int c = 0; c < NCH; c++) s->live[c] = -1;
+    s->key = 60;   /* C3 */
+    s->cur_proj = s->cur_trk = -1;
+    snprintf(s->port_name, sizeof s->port_name, "Auto");
+    snprintf(s->istat, sizeof s->istat, "Import looks from a thinkin project (.thinkin) on a drive");
+    snprintf(s->status, sizeof s->status, "Starting");
+    snprintf(s->sent[0], sizeof s->sent[0], "1-8:");
+    snprintf(s->sent[1], sizeof s->sent[1], "9-16:");
+    scan_ports(s);
+    s->norm[kKey] = (float)s->key / (NKEYS - 1);
+    s->norm[kPort] = 0;
+    memset((void *)s->automate, 0, sizeof s->automate);
+    memset((void *)s->repaint, 0, sizeof s->repaint);
+    s->run = 1;
+    s->started = pthread_create(&s->th, NULL, out_thread, s) == 0;
+    AEffect *e = &s->fx;
+    e->magic = VST_MAGIC;
+    e->dispatcher = dispatcher;
+    e->process = process;
+    e->processReplacing = process;
+    e->setParameter = setParameter;
+    e->getParameter = getParameter;
+    e->numPrograms = 1;
+    e->numParams = kNumParams;
+    e->numInputs = 0;
+    e->numOutputs = 2;
+    e->flags = effFlagsCanReplacing | effFlagsProgramChunks | (1 << 8) /* effFlagsIsSynth */;
+    e->object = s;
+    e->uniqueID = 0x54444d58;   /* 'TDMX' */
+    e->version = 1000;
+    return e;
+}
+#ifndef DMX_PARAMS
+__attribute__((visibility("default"))) AEffect *VSTPluginMain(audioMasterCallback master) { return pl_wrap(master, make, &LISTS); }
+#else
+int main(void) { fill_params(); write_params_json("thinkin DMX", P, kNumParams, &LISTS); return 0; }
+#endif

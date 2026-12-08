@@ -1,0 +1,9 @@
+{
+  "name": "thinkin DMX",
+  "vendor": "Other Things",
+  "uid": "TDMX",
+  "version": 1000,
+  "so": "thinkin-DMX.so",
+  "params": "params.json",
+  "layout": "layout.conf"
+}

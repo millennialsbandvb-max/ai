@@ -1,0 +1,174 @@
+/* dmx_test: thinkin DMX offline. A file stands in for the box (DMX_PORT), a made-up thinkin project for a drive
+ * (DMX_PROJECTS). Checks: the import of a .thinkin's dmxGroups, notes lighting their look scaled by velocity
+ * (highest takes precedence), a quick hit still shown, note off, Show, live faders overriding and released, Store
+ * Faders, the chunk round trip, the Enttec USB Pro packet and the Open DMX frame.
+ *   dmx_test <plugin.so> <scratch dir>     exit 0 = PASSED */
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "../../nam-mpc/src/vst2.h"
+
+typedef struct { int32_t type, byteSize, deltaFrames, flags, noteLength, noteOffset; unsigned char midiData[4];
+                 char detune, noteOffVelocity, reserved1, reserved2; } VstMidiEvent;
+typedef struct { int32_t numEvents; intptr_t reserved; VstMidiEvent *events[2]; } VstEvents;
+
+static int failures;
+#define CHECK(c, ...) do { if (!(c)) { printf("  FAIL  "); printf(__VA_ARGS__); printf("\n"); failures++; } else { printf("  ok    "); printf(__VA_ARGS__); printf("\n"); } } while (0)
+static intptr_t host(AEffect *e, int32_t op, int32_t i, intptr_t v, void *p, float o) { (void)e; (void)i; (void)v; (void)p; (void)o; return op == 1 ? 2400 : 0; }
+static AEffect *fx;
+static char port[512];
+static int param(const char *want) {
+    for (int i = 0; i < fx->numParams; i++) { char t[64] = {0}; fx->dispatcher(fx, effGetParamName, i, 0, t, 0); if (!strcmp(t, want)) return i; }
+    printf("no parameter %s\n", want);
+    exit(1);
+}
+static void disp(const char *name, char *t) { char b[256] = {0}; fx->dispatcher(fx, effGetParamDisplay, param(name), 0, b, 0); snprintf(t, 128, "%s", b); }
+static void run(void) { static float c[64], d[64]; float *out[2] = {c, d}; fx->processReplacing(fx, NULL, out, 64); }
+static void press(const char *name) { fx->setParameter(fx, param(name), 1); run(); fx->setParameter(fx, param(name), 0); }
+static void note(int on, int n, int vel) {
+    VstMidiEvent ev = {1, sizeof ev, 0, 0, 0, 0, {(unsigned char)(on ? 0x90 : 0x80), (unsigned char)n, (unsigned char)vel, 0}, 0, 0, 0, 0};
+    VstEvents evs = {1, 0, {&ev, NULL}};
+    fx->dispatcher(fx, 25, 0, 0, &evs, 0);
+}
+static void wait_frames(void) { usleep(150000); }
+/* the last whole packet written to the file */
+static int last_packet(int box, unsigned char *ch) {
+    FILE *f = fopen(port, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    const long len = ftell(f), size = box ? 513 : 518;
+    if (len < size) { fclose(f); return 0; }
+    unsigned char p[520];
+    fseek(f, (len / size - 1) * size, SEEK_SET);
+    const int ok = fread(p, 1, (size_t)size, f) == (size_t)size;
+    fclose(f);
+    if (!ok) return 0;
+    if (box) { if (p[0] != 0) return 0; memcpy(ch, p + 1, 512); return 1; }
+    if (p[0] != 0x7E || p[1] != 6 || p[2] != (513 & 255) || p[3] != (513 >> 8) || p[4] != 0 || p[517] != 0xE7) return 0;
+    memcpy(ch, p + 5, 512);
+    return 1;
+}
+static AEffect *load(const char *so) {
+    void *h = dlopen(so, RTLD_NOW | RTLD_LOCAL);
+    if (!h) { printf("%s\n", dlerror()); exit(1); }
+    AEffect *(*entry)(audioMasterCallback) = (AEffect * (*)(audioMasterCallback)) dlsym(h, "VSTPluginMain");
+    AEffect *e = entry ? entry(host) : NULL;
+    if (!e) { printf("no plugin\n"); exit(1); }
+    e->dispatcher(e, effOpen, 0, 0, NULL, 0);
+    return e;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 3) { printf("usage: dmx_test <plugin.so> <scratch dir>\n"); return 2; }
+    char dir[512], proj[600];
+    snprintf(dir, sizeof dir, "%s/projects/Shows", argv[2]);
+    char cmd[1200];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s' && mkdir -p '%s'", argv[2], dir);
+    if (system(cmd)) return 1;
+    snprintf(port, sizeof port, "%s/box.bin", argv[2]);
+    snprintf(proj, sizeof proj, "%s/Gig.thinkin", dir);
+    FILE *f = fopen(proj, "w");
+    /* (as thinkin's ProjectFile::save writes it: tracks with type dmx and dmxGroups) */
+    fprintf(f, "{\"format\": \"thinkin-project\", \"version\": 1, \"name\": \"Gig\", \"tracks\": ["
+               "{\"id\": \"a1\", \"type\": \"audio\", \"name\": \"Vox\"},"
+               "{\"id\": \"d1\", \"type\": \"dmx\", \"name\": \"Stage Lights\", \"dmxUniverse\": 1, \"dmxGroups\": ["
+               "{\"note\": 60, \"name\": \"Red wash\", \"values\": [[1, 255], [2, 0], [3, 40]]},"
+               "{\"note\": 62, \"name\": \"Blue\", \"values\": [[1, 100], [3, 200], [512, 7]]}]},"
+               "{\"id\": \"d2\", \"type\": \"dmx\", \"name\": \"Strobes\", \"dmxGroups\": [{\"note\": 36, \"name\": \"Hit\", \"values\": [[10, 255]]}]}],"
+               "\"auxes\": []}");
+    fclose(f);
+    char root[600];
+    snprintf(root, sizeof root, "%s/projects", argv[2]);
+    setenv("DMX_PROJECTS", root, 1);
+    setenv("DMX_PORT", port, 1);
+    fclose(fopen(port, "w"));
+
+    fx = load(argv[1]);
+    char t[128];
+    CHECK(fx->flags & (1 << 8), "an instrument (effFlagsIsSynth)");
+    /* the port: step until it's our file */
+    for (int k = 0; k < 8; k++) { disp("Port", t); if (!strncmp(t, port, 72)) break; press("Port >"); }
+    disp("Port", t);
+    CHECK(!strncmp(t, port, 72), "port picked: %s", t);
+    /* import */
+    press("Project >");
+    disp("Project", t); CHECK(!strcmp(t, "Gig.thinkin"), "project: %s", t);
+    disp("DMX Track", t); CHECK(!strcmp(t, "Stage Lights"), "first DMX track: %s", t);
+    press("Import Looks");
+    disp("Import", t); CHECK(strstr(t, "Imported 2 looks") != NULL, "%s", t);
+    disp("Key", t); CHECK(!strcmp(t, "C3  Red wash"), "key: %s", t);
+    disp("Look Values", t); CHECK(!strcmp(t, "1=255 2=0 3=40"), "look values: %s", t);
+
+    unsigned char ch[512];
+    wait_frames();
+    CHECK(last_packet(0, ch) && ch[0] == 0 && ch[2] == 0, "dark with no notes (Enttec packet ok)");
+    disp("Status", t); CHECK(strstr(t, "Sending to") != NULL, "status: %s", t);
+    note(1, 60, 127); wait_frames();
+    CHECK(last_packet(0, ch) && ch[0] == 255 && ch[1] == 0 && ch[2] == 40, "C3 lights Red wash: %d %d %d", ch[0], ch[1], ch[2]);
+    note(1, 62, 127); wait_frames();
+    CHECK(last_packet(0, ch) && ch[0] == 255 && ch[2] == 200 && ch[511] == 7, "highest takes precedence: %d %d %d", ch[0], ch[2], ch[511]);
+    note(0, 60, 0); note(0, 62, 0);
+    note(1, 62, 64); wait_frames();
+    CHECK(last_packet(0, ch) && ch[0] == 50 && ch[2] == 101, "velocity 64 scales: %d %d", ch[0], ch[2]);
+    note(0, 62, 0); wait_frames();
+    CHECK(last_packet(0, ch) && ch[0] == 0 && ch[2] == 0, "note off: dark");
+    note(1, 60, 127); note(0, 60, 0); usleep(60000);
+    { FILE *g = fopen(port, "rb"); int seen = 0; unsigned char p[518];
+      while (g && fread(p, 1, 518, g) == 518) if (p[5] == 255) seen = 1;
+      if (g) fclose(g);
+      CHECK(seen, "a quick hit (on and off at once) is still sent"); }
+    /* faders */
+    fx->setParameter(fx, param("Fader 1"), 31.0f / 256);   /* value 30 on channel 1 */
+    note(1, 60, 127); wait_frames();
+    CHECK(last_packet(0, ch) && ch[0] == 30 && ch[2] == 40, "live fader overrides: %d", ch[0]);
+    disp("Fader 1 Value", t); CHECK(!strcmp(t, "30"), "fader text %s", t);
+    press("Release Faders"); wait_frames();
+    CHECK(last_packet(0, ch) && ch[0] == 255, "released: %d", ch[0]);
+    note(0, 60, 0);
+    press("Fader Page >");
+    disp("Fader 1 Ch", t); CHECK(!strcmp(t, "17"), "page 2 starts at channel %s", t);
+    fx->setParameter(fx, param("Fader 4"), 201.0f / 256);   /* channel 20 = 200 */
+    press("Key >");   /* C#3 */
+    press("Store Faders");
+    disp("Look Values", t); CHECK(!strcmp(t, "20=200"), "stored: %s", t);
+    press("Release Faders");
+    note(1, 61, 127); wait_frames();
+    CHECK(last_packet(0, ch) && ch[19] == 200, "the stored look plays: %d", ch[19]);
+    note(0, 61, 0);
+    fx->setParameter(fx, param("Show Look"), 1); run(); wait_frames();
+    CHECK(last_packet(0, ch) && ch[19] == 200, "Show lights the key being edited");
+    fx->setParameter(fx, param("Show Look"), 0);
+    /* learn */
+    fx->setParameter(fx, param("Learn Key"), 1);
+    note(1, 62, 100); note(0, 62, 0);
+    disp("Key", t); CHECK(!strcmp(t, "D3  Blue"), "learned key: %s", t);
+    /* the chunk */
+    void *data = NULL;
+    const int len = (int)fx->dispatcher(fx, effGetChunk, 0, 0, &data, 0);
+    char *copy = malloc((size_t)len);
+    memcpy(copy, data, (size_t)len);
+    CHECK(len > 20, "chunk %d bytes", len);
+    fx->dispatcher(fx, effClose, 0, 0, NULL, 0);
+    fx = load(argv[1]);
+    fx->dispatcher(fx, effSetChunk, 0, len, copy, 0);
+    disp("Key", t); CHECK(!strcmp(t, "D3  Blue"), "restored key: %s", t);
+    disp("Port", t); CHECK(!strncmp(t, port, 72), "restored port");
+    press("Key <");
+    disp("Look Values", t); CHECK(!strcmp(t, "20=200"), "restored look: %s", t);
+    /* Open DMX */
+    fx->setParameter(fx, param("Box"), 1);
+    fclose(fopen(port, "w"));
+    note(1, 60, 127); usleep(300000);
+    CHECK(last_packet(1, ch) && ch[0] == 255 && ch[2] == 40, "Open DMX frame: %d %d", ch[0], ch[2]);
+    /* Off */
+    for (int k = 0; k < 8; k++) { disp("Port", t); if (!strcmp(t, "Off")) break; press("Port >"); }
+    usleep(300000);
+    disp("Status", t); CHECK(!strcmp(t, "Output off"), "off: %s", t);
+    fx->dispatcher(fx, effClose, 0, 0, NULL, 0);
+    printf(failures ? "FAILED (%d)\n" : "PASSED\n", failures);
+    return failures != 0;
+}

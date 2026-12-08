@@ -31,6 +31,12 @@ for p in "$DIR"/payload/*.tar.zst; do
     rm -rf "$dest.old" && { [ ! -e "$dest" ] || mv "$dest" "$dest.old"; } && mv "$dest.new" "$dest" && rm -rf "$dest.old" &&
     echo "package $name: unpacked into $dest" || { echo "package $name: unpack failed"; rm -rf "$dest.new"; }
 done
+# a package this firmware no longer carries (Schéma Light, taken out Dec 2026): its unpacked copy goes
+for d in /data/other-things/*/.payload; do
+    [ -f "$d" ] || continue
+    dest=$(dirname "$d"); name=$(basename "$dest")
+    [ -f "$DIR/payload/$name.tar.zst" ] || { rm -rf "$dest"; echo "package $name: removed (not in this firmware)"; }
+done
 
 file_of() { sed -n 's/.* file="\([^"]*\)".*/\1/p' "$1"; }
 entry_of() {   # the whole <PLUGIN .../> element listing file $1 (JUCE may wrap one over several lines), on one line
