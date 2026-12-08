@@ -25,6 +25,7 @@ public:
         juce::String trackId;
         float opacity = 1.0f;
         juce::Image frame;   // invalid where the track has no region under the playhead
+        double time = 0.0;   // where in the movie the frame is (seconds)
     };
     // The layers going to one screen (0 = the Movie window, n = display n), bottom first.
     std::vector<Layer> getLayers (int display) const;
@@ -32,6 +33,8 @@ public:
     // Every video track has its own movie window: the tracks sent to it, top first.
     std::vector<juce::String> getMovieWindowTracks() const;
     Layer getTrackLayer (const juce::String& trackId) const;
+    // Changes when the picture for a screen (or one track's window) changes.
+    juce::uint64 getFrameSerial (int display, const juce::String& trackId = {}) const;
     juce::String getTrackName (const juce::String& trackId) const;   // message thread
     bool hasVideo() const;
 

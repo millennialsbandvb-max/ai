@@ -14,6 +14,7 @@
 #include "Video/VideoDecoder.h"
 #include "Video/VideoEngine.h"
 #include <iostream>
+#include <thread>
 
 using namespace thinkin;
 
@@ -915,6 +916,51 @@ static void testVideo (const juce::File& temp)
     auto layers = video.getLayers (0);
     CHECK (layers.size() == 1 && ! layers[0].frame.isValid());
     CHECK (video.getDisplaysInUse() == std::set<int> { 0 });
+
+    // Smooth playback: with the audio running in real time, each frame goes
+    // up when it is due, none are skipped, and none come late.
+    {
+        FakeDevice dev;
+        engine.audioDeviceAboutToStart (&dev);
+        engine.setPositionBeats (2.0);   // the start of the region: 0 s into the movie
+        std::atomic<bool> stopAudio { false };
+        std::thread audio ([&]
+        {
+            juce::AudioBuffer<float> in (18, 256), out (18, 256);
+            in.clear();
+            auto next = juce::Time::getMillisecondCounterHiRes();
+            while (! stopAudio.load())
+            {
+                engine.audioDeviceIOCallbackWithContext (in.getArrayOfReadPointers(), 18, out.getArrayOfWritePointers(), 18, 256, {});
+                next += 256.0 / 48000.0 * 1000.0;
+                while (juce::Time::getMillisecondCounterHiRes() < next)
+                    juce::Thread::sleep (1);
+            }
+        });
+        juce::Thread::sleep (300);   // the first frame is found and the next decoded
+        engine.play();
+        std::set<long> framesSeen;
+        double worstLate = 0.0;
+        const auto startMs = juce::Time::getMillisecondCounterHiRes();
+        while (juce::Time::getMillisecondCounterHiRes() - startMs < 1500.0)
+        {
+            auto layers = video.getLayers (0);
+            const double movieTime = (engine.getSmoothPositionBeats() - 2.0) * 0.5;
+            if (! layers.empty() && layers[0].frame.isValid() && movieTime > 0.2)
+            {
+                framesSeen.insert (std::lround (layers[0].time * 25.0));
+                worstLate = juce::jmax (worstLate, movieTime - (layers[0].time + 0.04));   // past the end of the frame showing
+            }
+            juce::Thread::sleep (1);
+        }
+        engine.stop();
+        stopAudio.store (true);
+        audio.join();
+        engine.audioDeviceStopped();
+        std::cout << "  frames shown: " << framesSeen.size() << ", worst lateness " << juce::roundToInt (worstLate * 1000.0) << " ms\n";
+        CHECK (framesSeen.size() >= 30);     // about 1.3 s at 25 fps: ~32, none skipped
+        CHECK (worstLate < 0.025);
+    }
 }
 
 static void testDriftFifo()

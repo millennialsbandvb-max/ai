@@ -168,6 +168,18 @@ double AudioEngine::getPositionBeats() const
     return (double) publishedPosition.load() / (sampleRate * 60.0 / project.bpm);
 }
 
+double AudioEngine::getSmoothPositionBeats() const
+{
+    const auto pos = publishedPosition.load();
+    const double samplesPerBeat = sampleRate * 60.0 / project.bpm;
+    if (! playing.load() || ! deviceRunning)
+        return (double) pos / samplesPerBeat;
+    // Time since the audio thread last moved the playhead, at most two buffers.
+    const double elapsed = juce::Time::getMillisecondCounterHiRes() - publishedAtMs.load();
+    const double ahead = juce::jlimit (0.0, 2.0 * blockSize, elapsed * 0.001 * sampleRate);
+    return ((double) pos + ahead) / samplesPerBeat;
+}
+
 void AudioEngine::setPositionBeats (double beats)
 {
     const auto samples = (juce::int64) std::llround (juce::jmax (0.0, beats) * sampleRate * 60.0 / project.bpm);
@@ -605,7 +617,12 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
         }
     }
     if (isPlaying)
+    {
+        // The position of the start of the next buffer, which is heard about
+        // now; stamped so pictures can move smoothly in between.
         publishedPosition.store (positionSamples);
+        publishedAtMs.store (juce::Time::getMillisecondCounterHiRes());
+    }
 
     // Stereo Out (channels 0-1 of the mix) plays on Output 1-2, as in Logic.
     const float master = masterGain.load();

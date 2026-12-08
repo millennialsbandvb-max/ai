@@ -47,6 +47,9 @@ public:
     bool isRecording() const { return recording.load(); }
     void setPositionBeats (double beats);
     double getPositionBeats() const;
+    // The playhead between audio callbacks too (for pictures): moves smoothly
+    // instead of in buffer-sized steps.
+    double getSmoothPositionBeats() const;
     void setMetronome (bool on) { metronome.store (on); }
     bool isMetronomeOn() const  { return metronome.load(); }
     void setMasterVolumeDb (float db);
@@ -237,6 +240,7 @@ private:
     // transport (audio thread owns positionSamples while running)
     juce::int64 positionSamples = 0;
     std::atomic<juce::int64> publishedPosition { 0 };
+    std::atomic<double> publishedAtMs { 0.0 };
     std::atomic<juce::int64> seekRequest { -1 };
     std::atomic<bool> playing { false }, recording { false }, metronome { false }, allNotesOff { false };
     std::atomic<float> masterGain { 1.0f }, masterPeakL { 0.0f }, masterPeakR { 0.0f };

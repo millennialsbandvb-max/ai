@@ -34,15 +34,61 @@ public:
     int getDisplay() const  { std::lock_guard<std::mutex> g (lock); return displayIndex; }
     float getOpacity() const { std::lock_guard<std::mutex> g (lock); return alpha; }
     juce::Image getFrame() const { std::lock_guard<std::mutex> g (lock); return showing ? published : juce::Image(); }
+    double getFrameTime() const  { std::lock_guard<std::mutex> g (lock); return shownTime; }
+    // Goes up every time a different picture (or none) is shown, so windows
+    // only redraw when there is something new.
+    juce::uint64 getSerial() const { return serial.load(); }
 
 private:
+    void publish (juce::Image& image, double frameTime)
+    {
+        std::lock_guard<std::mutex> g (lock);
+        std::swap (published, image);
+        showing = true;
+        shownTime = frameTime;
+        ++serial;
+    }
+
+    void hide()
+    {
+        std::lock_guard<std::mutex> g (lock);
+        if (showing)
+        {
+            showing = false;
+            ++serial;
+        }
+    }
+
+    // A buffer to decode into that no window is drawing.
+    static void makeWritable (juce::Image& image)
+    {
+        if (image.isValid() && image.getReferenceCount() > 1)
+            image = {};
+    }
+
     void run() override
     {
-        juce::Image work;
         juce::File currentFile;
         std::unique_ptr<VideoDecoder> decoder;
-        double lastFrame = -1.0e9, lastTarget = -1.0e9;
-        bool atEnd = false;
+        // The frame after the one showing, decoded ahead so it goes up on time.
+        juce::Image next, spare;
+        double nextTime = 0.0, shownAt = -1.0e9;
+        bool haveNext = false, atEnd = false;
+        double lastTarget = -1.0e9;
+
+        auto readAhead = [&]
+        {
+            makeWritable (spare);
+            double t = 0.0;
+            haveNext = ! atEnd && decoder->readNext (spare, t);
+            if (haveNext)
+            {
+                std::swap (next, spare);
+                nextTime = t;
+            }
+            else
+                atEnd = true;
+        };
 
         while (! threadShouldExit())
         {
@@ -53,15 +99,14 @@ private:
                 c = clips;
                 secondsPerBeat = spb;
             }
-            const double beat = engine.getPositionBeats();
+            const bool playing = engine.isPlaying();
+            const double beat = engine.getSmoothPositionBeats();
             const auto* clip = clipAt (c, beat);
             if (clip == nullptr)
             {
-                {
-                    std::lock_guard<std::mutex> g (lock);
-                    showing = false;
-                }
-                wait (15);
+                hide();
+                lastTarget = shownAt = -1.0e9;
+                wait (playing ? 2 : 15);
                 continue;
             }
             if (clip->file != currentFile)
@@ -69,55 +114,76 @@ private:
                 currentFile = clip->file;
                 juce::String error;
                 decoder = VideoDecoder::open (currentFile, error);
-                lastFrame = lastTarget = -1.0e9;
-                atEnd = false;
+                shownAt = lastTarget = -1.0e9;
+                haveNext = atEnd = false;
             }
             if (decoder == nullptr)
             {
+                hide();
                 wait (100);
                 continue;
             }
 
-            const double target = clip->offsetSeconds + (beat - clip->startBeat) * secondsPerBeat;
+            double target = clip->offsetSeconds + (beat - clip->startBeat) * secondsPerBeat;
+            // The smoothed playhead can step back a hair when the audio catches up: hold still.
+            if (playing && target < lastTarget && lastTarget - target < 0.1)
+                target = lastTarget;
             const double frameLength = 1.0 / juce::jmax (1.0, decoder->getFrameRate());
-            const bool onCurrentFrame = target >= lastFrame && target < lastFrame + frameLength;
-            if (! onCurrentFrame && std::abs (target - lastTarget) > 1e-6)
+            if (target < 0.0 || (decoder->getDuration() > 0.0 && target >= decoder->getDuration()))
             {
-                if (work.isValid() && work.getReferenceCount() > 1)
-                    work = {};   // a window is still drawing it: decode into a fresh one
-                double t = lastFrame;
-                bool ok = false;
-                if (target > lastFrame && target - lastFrame < 1.0 && ! atEnd)
+                // Before or after the movie: black, as where there is no region.
+                hide();
+                lastTarget = shownAt = -1.0e9;
+                haveNext = atEnd = false;
+                wait (playing ? 2 : 15);
+                continue;
+            }
+            const bool continuous = target >= shownAt - 1e-6 && target - shownAt < 1.0;
+
+            if (! continuous || ! haveNext && ! atEnd && target >= shownAt + frameLength)
+            {
+                // A jump (or the start): find the frame and decode the one after it.
+                if (std::abs (target - lastTarget) > 1e-6 || shownAt < -1.0e8)
                 {
-                    // Playing: read on, dropping frames if we fell behind.
-                    while (! threadShouldExit())
+                    makeWritable (spare);
+                    double t = 0.0;
+                    atEnd = false;
+                    if (decoder->readFrameAt (target, spare, t))
                     {
-                        if (! decoder->readNext (work, t)) { atEnd = true; break; }
-                        ok = true;
-                        if (t + frameLength > target)
-                            break;
+                        shownAt = t;
+                        publish (spare, t);
+                        readAhead();
+                    }
+                    else
+                    {
+                        atEnd = true;
+                        haveNext = false;
                     }
                 }
-                else
+            }
+            else if (haveNext && target >= nextTime - 0.002)
+            {
+                // Fell behind? Drop frames until the one for now.
+                while (haveNext && target >= nextTime + frameLength && ! threadShouldExit())
+                    readAhead();
+                if (haveNext)
                 {
-                    ok = decoder->readFrameAt (target, work, t);
-                    atEnd = ! ok;
+                    shownAt = nextTime;
+                    publish (next, nextTime);
+                    std::swap (next, spare);   // the old picture becomes the spare buffer
+                    haveNext = false;
+                    readAhead();
                 }
-                if (ok)
-                {
-                    lastFrame = t;
-                    std::lock_guard<std::mutex> g (lock);
-                    std::swap (published, work);
-                    showing = true;
-                }
-                lastTarget = target;
+            }
+            lastTarget = target;
+            // Sleep until the next frame is due (the decode for it is already done).
+            if (playing && haveNext)
+            {
+                const double ms = (nextTime - target) * 1000.0 - 1.0;
+                wait (juce::jlimit (1, 10, (int) ms));
             }
             else
-            {
-                std::lock_guard<std::mutex> g (lock);
-                showing = published.isValid();
-            }
-            wait (engine.isPlaying() ? 4 : 15);
+                wait (playing ? 2 : 10);
         }
     }
 
@@ -129,6 +195,8 @@ private:
     float alpha = 1.0f;
     juce::Image published;
     bool showing = false;
+    double shownTime = 0.0;
+    std::atomic<juce::uint64> serial { 0 };
 };
 
 //==============================================================================
@@ -273,7 +341,7 @@ std::vector<VideoEngine::Layer> VideoEngine::getLayers (int display) const
     std::vector<Layer> layers;
     for (auto it = order.rbegin(); it != order.rend(); ++it)   // bottom of the list is drawn first
         if (auto p = players.find (*it); p != players.end() && p->second->getDisplay() == display)
-            layers.push_back ({ *it, p->second->getOpacity(), p->second->getFrame() });
+            layers.push_back ({ *it, p->second->getOpacity(), p->second->getFrame(), p->second->getFrameTime() });
     return layers;
 }
 
@@ -294,11 +362,21 @@ std::vector<juce::String> VideoEngine::getMovieWindowTracks() const
     return ids;
 }
 
+juce::uint64 VideoEngine::getFrameSerial (int display, const juce::String& trackId) const
+{
+    // Changes when any picture going to this window changes, or a track comes or goes.
+    juce::uint64 sum = (juce::uint64) players.size() * 1000003u;
+    for (auto& [id, p] : players)
+        if (trackId.isNotEmpty() ? id == trackId : p->getDisplay() == display)
+            sum += p->getSerial() * 31u + std::hash<std::string>() (id.toStdString());
+    return sum;
+}
+
 VideoEngine::Layer VideoEngine::getTrackLayer (const juce::String& trackId) const
 {
     if (auto p = players.find (trackId); p != players.end())
-        return { trackId, p->second->getOpacity(), p->second->getFrame() };
-    return { trackId, 1.0f, {} };
+        return { trackId, p->second->getOpacity(), p->second->getFrame(), p->second->getFrameTime() };
+    return { trackId, 1.0f, {}, 0.0 };
 }
 
 juce::String VideoEngine::getTrackName (const juce::String& trackId) const

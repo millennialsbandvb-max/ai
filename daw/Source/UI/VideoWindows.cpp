@@ -7,41 +7,50 @@ namespace thinkin
 class VideoOutputs::Surface : public juce::Component
 {
 public:
-    Surface (VideoEngine& v, int d, juce::String track = {}) : video (v), display (d), trackId (std::move (track)) { setOpaque (true); }
+    Surface (VideoEngine& v, int d, juce::String track = {}) : video (v), display (d), trackId (std::move (track))
+    {
+        setOpaque (true);
+    }
 
     void paint (juce::Graphics& g) override
     {
+        // Black wherever there is no picture at the playhead.
         g.fillAll (juce::Colours::black);
-        bool any = false;
         // A track's own movie window shows just that track, at full strength.
         auto layers = trackId.isNotEmpty() ? std::vector<VideoEngine::Layer> { video.getTrackLayer (trackId) }
                                            : video.getLayers (display);
         if (trackId.isNotEmpty())
             layers.front().opacity = 1.0f;
+        g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
         for (auto& layer : layers)
         {
-            if (! layer.frame.isValid())
+            if (! layer.frame.isValid() || layer.opacity <= 0.0f)
                 continue;
-            any = true;
             const auto fitted = juce::RectanglePlacement (juce::RectanglePlacement::centred)
                                     .appliedTo (layer.frame.getBounds().toFloat(), getLocalBounds().toFloat());
             g.setOpacity (juce::jlimit (0.0f, 1.0f, layer.opacity));
-            g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
             g.drawImage (layer.frame, fitted);
-        }
-        if (! any && display == 0)
-        {
-            g.setOpacity (1.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.35f));
-            g.setFont (theme::font (13.0f));
-            g.drawText ("No picture at the playhead", getLocalBounds(), juce::Justification::centred);
         }
     }
 
 private:
+    // Checked at every screen refresh: redraws only when a new frame is up,
+    // so each frame shows for the right number of refreshes.
+    void onVBlank()
+    {
+        const auto serial = video.getFrameSerial (display, trackId);
+        if (serial != lastSerial)
+        {
+            lastSerial = serial;
+            repaint();
+        }
+    }
+
     VideoEngine& video;
     int display;
     juce::String trackId;
+    juce::uint64 lastSerial = 0;
+    juce::VBlankAttachment vblank { this, [this] { onVBlank(); } };
 };
 
 class VideoOutputs::MovieWindow : public juce::DocumentWindow
@@ -93,7 +102,7 @@ public:
 
 VideoOutputs::VideoOutputs (VideoEngine& v) : video (v)
 {
-    startTimerHz (30);
+    startTimerHz (5);   // opens and closes windows; the pictures redraw themselves
 }
 
 VideoOutputs::~VideoOutputs()
@@ -202,7 +211,6 @@ void VideoOutputs::timerCallback()
             const auto title = "Movie: " + video.getTrackName (id);
             if (w->getName() != title)
                 w->setName (title);
-            w->getContentComponent()->repaint();
         }
 
     const auto& displays = juce::Desktop::getInstance().getDisplays().displays;
@@ -223,8 +231,6 @@ void VideoOutputs::timerCallback()
         screens[d] = std::make_unique<FullScreen> (video, d, displays[(size_t) d - 1].totalArea,
                                                    [this] { juce::MessageManager::callAsync ([this] { setMainDisplayAllowed (false); }); });
     }
-    for (auto& [d, s] : screens)
-        s->surface.repaint();
 }
 
 } // namespace thinkin
