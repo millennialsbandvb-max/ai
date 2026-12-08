@@ -43,6 +43,25 @@ public:
     MainComponent* main = nullptr;
 };
 
+// If thinkin crashes, write what it was doing to Documents/thinkin/Crash Log.txt.
+static juce::File& crashLogFile()
+{
+    static juce::File f = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                              .getChildFile ("thinkin").getChildFile ("Crash Log.txt");
+    return f;
+}
+
+static void writeCrashLog (void*)
+{
+    auto& f = crashLogFile();
+    f.getParentDirectory().createDirectory();
+    auto* thread = juce::Thread::getCurrentThread();
+    f.appendText (juce::String ("thinkin ") + JUCE_APPLICATION_VERSION_STRING + " crashed at "
+                  + juce::Time::getCurrentTime().toString (true, true)
+                  + "\nThread: " + (thread != nullptr ? thread->getThreadName() : juce::String ("main"))
+                  + "\n" + juce::SystemStats::getStackBacktrace() + "\n\n");
+}
+
 class ThinkinApplication : public juce::JUCEApplication, private juce::Timer
 {
 public:
@@ -52,6 +71,8 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+        crashLogFile();
+        juce::SystemStats::setApplicationCrashHandler (writeCrashLog);
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
         commands.registerAllCommandsForTarget (this);
         window = std::make_unique<MainWindow> (commands);

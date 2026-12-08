@@ -190,7 +190,7 @@ namespace
                     if (SUCCEEDED (buffer->Lock (&data, nullptr, &length)))
                     {
                         if (! image.isValid() || image.getWidth() != width || image.getHeight() != height)
-                            image = juce::Image (juce::Image::ARGB, width, height, false);
+                            image = juce::Image (juce::Image::ARGB, width, height, false, juce::SoftwareImageType());
                         const LONG absStride = stride < 0 ? -stride : stride;
                         if ((DWORD) (absStride * (bufferH - 1) + width * 4) <= length)
                         {
@@ -296,7 +296,7 @@ namespace
                 got += n;
             }
             if (! image.isValid() || image.getWidth() != width || image.getHeight() != height)
-                image = juce::Image (juce::Image::ARGB, width, height, false);
+                image = juce::Image (juce::Image::ARGB, width, height, false, juce::SoftwareImageType());
             juce::Image::BitmapData bd (image, juce::Image::BitmapData::writeOnly);
             for (int y = 0; y < height; ++y)
                 memcpy (bd.getLinePointer (y), static_cast<const char*> (buffer.getData()) + (size_t) y * width * 4, (size_t) width * 4);
