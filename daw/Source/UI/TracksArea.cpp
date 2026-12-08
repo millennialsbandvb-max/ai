@@ -1143,6 +1143,8 @@ TracksArea::TracksArea (EditorContext& c, juce::ApplicationCommandManager& cm)
         juce::PopupMenu m;
         m.addCommandItem (&commands, CommandIDs::newAudioTrack);
         m.addCommandItem (&commands, CommandIDs::newInstrumentTrack);
+        m.addCommandItem (&commands, CommandIDs::newVideoTrack);
+        m.addCommandItem (&commands, CommandIDs::newDmxTrack);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addTrackButton));
     };
 
