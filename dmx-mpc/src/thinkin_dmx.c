@@ -141,27 +141,42 @@ static void set_key(Plugin *s, int k) {
 struct termios2_ { tcflag_t c_iflag, c_oflag, c_cflag, c_lflag; cc_t c_line; cc_t c_cc[19]; speed_t c_ispeed, c_ospeed; };
 #define TCGETS2_ _IOR('T', 0x2A, struct termios2_)
 #define TCSETS2_ _IOW('T', 0x2B, struct termios2_)
+static char serial_note[200];
+static volatile int break_note = -1;   /* the first frame's break: 1 the driver's, 0 the slow-byte fallback (2: logged) */
 static int serial_open(const char *path, int box) {
+    serial_note[0] = 0;
     const int f = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (f < 0) return -1;
     fcntl(f, F_SETFL, 0);   /* blocking writes from here on */
     struct termios tio;
+    int r_set = -1, r_get2 = -1, r_set2 = -1, r_rts = -1;
+    unsigned speed = 0;
     if (tcgetattr(f, &tio) == 0) {
         cfmakeraw(&tio);
         cfsetospeed(&tio, B57600); cfsetispeed(&tio, B57600);
         if (box == 1) tio.c_cflag |= CSTOPB;   /* Open DMX: 8N2 */
         tio.c_cflag |= CLOCAL | CREAD;
+        tio.c_cflag &= ~(tcflag_t)CRTSCTS;   /* no flow control */
+        tio.c_iflag &= ~(tcflag_t)(IXON | IXOFF | IXANY);
         tio.c_cc[VMIN] = 0; tio.c_cc[VTIME] = 0;
-        tcsetattr(f, TCSANOW, &tio);
+        r_set = tcsetattr(f, TCSANOW, &tio);
         if (box == 1) {   /* 250 kbaud (not a standard rate: termios2 BOTHER) */
             struct termios2_ t2;
-            if (ioctl(f, TCGETS2_, &t2) == 0) {
+            if ((r_get2 = ioctl(f, TCGETS2_, &t2)) == 0) {
                 t2.c_cflag &= ~0010017u; t2.c_cflag |= 0010000u;   /* ~CBAUD, BOTHER */
                 t2.c_ispeed = t2.c_ospeed = 250000;
-                ioctl(f, TCSETS2_, &t2);
+                r_set2 = ioctl(f, TCSETS2_, &t2);
+                if (ioctl(f, TCGETS2_, &t2) == 0) speed = t2.c_ospeed;
             }
+            /* Enttec's own Open DMX code (FTD2XX) clears RTS after opening; Linux raises RTS and DTR on open */
+            int m = TIOCM_RTS;
+            r_rts = ioctl(f, TIOCMBIC, &m);
         }
     }
+    int lines = 0;
+    ioctl(f, TIOCMGET, &lines);
+    snprintf(serial_note, sizeof serial_note, "termios %d, termios2 get %d set %d, speed now %u, clear RTS %d, lines RTS %d DTR %d",
+             r_set, r_get2, r_set2, speed, r_rts, !!(lines & TIOCM_RTS), !!(lines & TIOCM_DTR));
     return f;
 }
 static int write_all(int f, const unsigned char *p, size_t n) {
@@ -184,7 +199,17 @@ static int send_frame(int f, int box, const unsigned char *frame) {   /* box: 0 
     unsigned char pk[NCH + 8];
     if (box == 0) return write_all(f, pk, enttec_packet(frame, pk));
     /* Open DMX: break (>= 88 us), mark after break, start code + 512 channels */
-    if (ioctl(f, TIOCSBRK, 0) == 0) { usleep(120); ioctl(f, TIOCCBRK, 0); usleep(16); }
+    const int rb = ioctl(f, TIOCSBRK, 0);
+    if (rb == 0) { usleep(120); ioctl(f, TIOCCBRK, 0); usleep(16); }
+    else {   /* no break from the driver: a 0 byte at 57600 is low for 156 us (a break), its stop bit the mark */
+        struct termios2_ t2;
+        if (ioctl(f, TCGETS2_, &t2) == 0) {
+            t2.c_ispeed = t2.c_ospeed = 57600; ioctl(f, TCSETS2_, &t2);
+            const unsigned char z = 0; write_all(f, &z, 1); tcdrain(f);
+            t2.c_ispeed = t2.c_ospeed = 250000; ioctl(f, TCSETS2_, &t2);
+        }
+    }
+    if (break_note == -1) break_note = rb == 0 ? 1 : 0;
     pk[0] = 0;
     memcpy(pk + 1, frame, NCH);
     const int ok = write_all(f, pk, NCH + 1);
@@ -361,7 +386,7 @@ static void *out_thread(void *arg) {
                 kind = box == 2 ? 1 : 0;
                 if (box == 0) { kind = ask_pro(fd) || ask_pro(fd) ? 0 : 1; dmx_log(s, "%s: %s", want, kind ? "no answer to the USB Pro question: Open DMX" : "a DMX USB Pro answered"); }
                 if (kind == 1) { close(fd); fd = serial_open(want, 1); if (fd < 0) dmx_log(s, "reopen %s for Open DMX failed: %s", want, strerror(errno)); }
-                if (fd >= 0) dmx_log(s, "sending to %s as %s", want, KINDS[kind]);
+                if (fd >= 0) dmx_log(s, "sending to %s as %s (%s)", want, KINDS[kind], serial_note);
             }
         }
         if (fd >= 0 && !send_frame(fd, kind, frame)) { dmx_log(s, "write to %s failed: %s", open_name, strerror(errno)); close(fd); fd = -1; retry = t; snprintf(st, sizeof st, "%s stopped answering (unplugged?). Trying again...", open_name); }
@@ -369,6 +394,7 @@ static void *out_thread(void *arg) {
         else if (!strcmp(s->port_name, "Off")) snprintf(st, sizeof st, "Output off");
         else if (!want[0]) snprintf(st, sizeof st, "No Enttec found. Ports: %.150s", ports[0] ? ports : "none");
         else snprintf(st, sizeof st, "Could not open %s", want);
+        if (break_note == 0 || break_note == 1) { dmx_log(s, "DMX break: %s", break_note ? "the driver's (TIOCSBRK ok)" : "TIOCSBRK failed, slow-byte break"); break_note = 2; }
         if (strcmp(st, logged) || s->nnotes / 50 != notes_logged / 50) {
             snprintf(logged, sizeof logged, "%s", st);
             notes_logged = s->nnotes;
