@@ -13,6 +13,8 @@
  * MPC project (the plugin's chunk). The timeline lanes of thinkin are MPC's own automation of the 16 faders.
  * Our own code (C port of thinkin's DmxOutput). Silent audio out (an instrument with no sound). */
 #include <dirent.h>
+#include <limits.h>
+#include <stdarg.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -33,7 +35,8 @@
 #define MAXPROJ 200
 #define MAXTRK 32
 
-static const char *const BOXES[] = {"USB Pro", "Open DMX"};
+static const char *const BOXES[] = {"Auto", "USB Pro", "Open DMX"};   /* (Auto: asks the box; a USB Pro answers) */
+static const char *const KINDS[] = {"USB Pro", "Open DMX"};
 enum {
     kStatus, kKey, kKeyPrev, kKeyNext, kLearn, kShow, kStore, kAdd, kClear, kInfo1, kInfo2,
     kPage, kPagePrev, kPageNext, kRelease, kFad0, kFc0 = kFad0 + NFAD, kFv0 = kFc0 + NFAD,
@@ -89,6 +92,10 @@ typedef struct {
     volatile float hitv[NKEYS];
     int key, page, port, nports;
     char ports[MAXPORTS][128];    /* [0] Auto, [1] Off, then the found ones */
+    char pinfo[MAXPORTS][64];     /* the USB device's maker / product (sysfs), "" if none */
+    int pftdi[MAXPORTS];          /* 1: an FTDI chip (vendor 0403: every Enttec) */
+    volatile unsigned nnotes;     /* notes received (the log) */
+    char logpath[300];
     char port_name[128];          /* the chosen one (saved), "Auto" or "Off" */
     double ports_at;
     char status[200], sent[2][96], istat[200];
@@ -144,6 +151,7 @@ static int serial_open(const char *path, int box) {
         cfsetospeed(&tio, B57600); cfsetispeed(&tio, B57600);
         if (box == 1) tio.c_cflag |= CSTOPB;   /* Open DMX: 8N2 */
         tio.c_cflag |= CLOCAL | CREAD;
+        tio.c_cc[VMIN] = 0; tio.c_cc[VTIME] = 0;
         tcsetattr(f, TCSANOW, &tio);
         if (box == 1) {   /* 250 kbaud (not a standard rate: termios2 BOTHER) */
             struct termios2_ t2;
@@ -172,7 +180,7 @@ static size_t enttec_packet(const unsigned char *f, unsigned char *p) {
     p[5 + NCH] = 0xE7;
     return NCH + 6;
 }
-static int send_frame(int f, int box, const unsigned char *frame) {
+static int send_frame(int f, int box, const unsigned char *frame) {   /* box: 0 USB Pro, 1 Open DMX */
     unsigned char pk[NCH + 8];
     if (box == 0) return write_all(f, pk, enttec_packet(frame, pk));
     /* Open DMX: break (>= 88 us), mark after break, start code + 512 channels */
@@ -183,26 +191,117 @@ static int send_frame(int f, int box, const unsigned char *frame) {
     tcdrain(f);
     return ok;
 }
+/* Auto: a DMX USB Pro answers "Get Widget Parameters" (label 3); an Open DMX cable (a bare FTDI chip) can't */
+static int ask_pro(int f) {
+    static const unsigned char q[] = {0x7E, 3, 2, 0, 0, 0, 0xE7};
+    tcflush(f, TCIFLUSH);
+    if (!write_all(f, q, sizeof q)) return 0;
+    unsigned char r[64];
+    int got = 0;
+    for (int k = 0; k < 30 && got < 4; k++) {   /* up to ~300 ms */
+        const ssize_t n = read(f, r + got, sizeof r - (size_t)got);
+        if (n > 0) got += (int)n; else usleep(10000);
+    }
+    for (int k = 0; k + 1 < got; k++) if (r[k] == 0x7E && r[k + 1] == 3) return 1;
+    return 0;
+}
+static void read_line(const char *path, char *out, int max) {
+    out[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    if (!fgets(out, max, f)) out[0] = 0;
+    fclose(f);
+    out[strcspn(out, "\r\n")] = 0;
+}
+/* the USB device behind /dev/<tty>: its vendor id and product name, from sysfs */
+static int usb_info(const char *tty, char *info, int max) {
+    char p[300], real[PATH_MAX], v[16] = "", m[64] = "", pr[64] = "";
+    info[0] = 0;
+    const char *sys = getenv("DMX_SYSFS");
+    snprintf(p, sizeof p, "%s/class/tty/%s/device", sys ? sys : "/sys", tty);
+    if (!realpath(p, real)) return 0;
+    for (int up = 0; up < 5; up++) {
+        char q[PATH_MAX + 20];
+        snprintf(q, sizeof q, "%s/idVendor", real);
+        read_line(q, v, sizeof v);
+        if (v[0]) {
+            snprintf(q, sizeof q, "%s/manufacturer", real); read_line(q, m, sizeof m);
+            snprintf(q, sizeof q, "%s/product", real); read_line(q, pr, sizeof pr);
+            break;
+        }
+        char *sl = strrchr(real, '/');
+        if (!sl || sl == real) break;
+        *sl = 0;
+    }
+    snprintf(info, (size_t)max, "%s%s%s", m, m[0] && pr[0] ? " " : "", pr[0] || m[0] ? pr : v);
+    return !strcasecmp(v, "0403");
+}
+static void dmx_log(Plugin *s, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void dmx_log(Plugin *s, const char *fmt, ...) {   /* a log on a drive, for us to read back (capped) */
+    if (!s->logpath[0]) return;
+    struct stat st;
+    if (stat(s->logpath, &st) == 0 && st.st_size > 200000) return;
+    FILE *f = fopen(s->logpath, "a");
+    if (!f) return;
+    time_t now = time(NULL);
+    char ts[32];
+    strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    fprintf(f, "%s  ", ts);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
+static void find_log(Plugin *s) {   /* the first drive we can write to (DMX_LOG: a folder, for tests) */
+    const char *dir = getenv("DMX_LOG");
+    if (dir) { snprintf(s->logpath, sizeof s->logpath, "%s/thinkin-dmx-log.txt", dir); return; }
+    DIR *d = opendir("/media");
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char p[300];
+        snprintf(p, sizeof p, "/media/%.200s", e->d_name);
+        if (access(p, W_OK) == 0) { snprintf(s->logpath, sizeof s->logpath, "%s/thinkin-dmx-log.txt", p); break; }
+    }
+    closedir(d);
+    if (!s->logpath[0] && access("/sdcard", W_OK) == 0) snprintf(s->logpath, sizeof s->logpath, "/sdcard/thinkin-dmx-log.txt");
+}
+static int port_rank(const Plugin *s, int i) {   /* FTDI first (an Enttec), then other USB serial, ACM last */
+    return (s->pftdi[i] ? 0 : 2) + (strstr(s->ports[i], "ttyACM") ? 1 : 0);
+}
 static void scan_ports(Plugin *s) {   /* (mu held) */
     int n = 2;
+    s->pinfo[0][0] = s->pinfo[1][0] = 0; s->pftdi[0] = s->pftdi[1] = 0;
     snprintf(s->ports[0], 128, "Auto"); snprintf(s->ports[1], 128, "Off");
-    DIR *d = opendir("/dev");
+    const char *dev = getenv("DMX_DEV");   /* (tests: a folder standing in for /dev) */
+    if (!dev) dev = "/dev";
+    DIR *d = opendir(dev);
     if (d) {
         struct dirent *e;
         char found[MAXPORTS][128]; int nf = 0;
         while ((e = readdir(d)) && nf < MAXPORTS - 3)
-            if (!strncmp(e->d_name, "ttyUSB", 6) || !strncmp(e->d_name, "ttyACM", 6)) snprintf(found[nf++], 128, "/dev/%.100s", e->d_name);
+            if (!strncmp(e->d_name, "ttyUSB", 6) || !strncmp(e->d_name, "ttyACM", 6)) snprintf(found[nf++], 128, "%.100s/%.26s", dev, e->d_name);
         closedir(d);
         for (int a = 0; a < nf; a++) for (int b = a + 1; b < nf; b++) if (strcmp(found[b], found[a]) < 0) { char t[128]; memcpy(t, found[a], 128); memcpy(found[a], found[b], 128); memcpy(found[b], t, 128); }
-        for (int a = 0; a < nf; a++) memcpy(s->ports[n++], found[a], 128);
+        for (int a = 0; a < nf; a++) { memcpy(s->ports[n], found[a], 128); s->pftdi[n] = usb_info(strrchr(found[a], '/') + 1, s->pinfo[n], 64); n++; }
+        for (int a = 2; a < n; a++) for (int b = a + 1; b < n; b++)   /* (FTDI ones first) */
+            if (port_rank(s, b) < port_rank(s, a)) {
+                char t[128], ti[64]; int tf = s->pftdi[a];
+                memcpy(t, s->ports[a], 128); memcpy(ti, s->pinfo[a], 64);
+                memcpy(s->ports[a], s->ports[b], 128); memcpy(s->pinfo[a], s->pinfo[b], 64); s->pftdi[a] = s->pftdi[b];
+                memcpy(s->ports[b], t, 128); memcpy(s->pinfo[b], ti, 64); s->pftdi[b] = tf;
+            }
     }
     const char *extra = getenv("DMX_PORT");   /* (tests: a file stands in for the box) */
-    if (extra && *extra && n < MAXPORTS) snprintf(s->ports[n++], 128, "%s", extra);
+    if (extra && *extra && n < MAXPORTS) { snprintf(s->ports[n], 128, "%s", extra); s->pinfo[n][0] = 0; s->pftdi[n] = 0; n++; }
     s->nports = n;
     s->port = 0;
     for (int i = 0; i < n; i++) if (!strcmp(s->ports[i], s->port_name)) s->port = i;
     if (s->port == 0 && strcmp(s->port_name, "Auto")) {   /* the saved one isn't there now: keep its name */
-        if (n < MAXPORTS) { memcpy(s->ports[n], s->port_name, 128); s->port = n; s->nports = ++n; }
+        if (n < MAXPORTS) { memcpy(s->ports[n], s->port_name, 128); snprintf(s->pinfo[n], 64, "not plugged in"); s->pftdi[n] = 0; s->port = n; s->nports = ++n; }
     }
     s->ports_at = now_s();
 }
@@ -228,9 +327,11 @@ static void render(Plugin *s, unsigned char *out) {   /* (mu held) */
 }
 static void *out_thread(void *arg) {
     Plugin *s = (Plugin *)arg;
-    int fd = -1, box_open = -1;
-    char open_name[128] = "";
+    int fd = -1, box_open = -1, kind = 0;
+    char open_name[128] = "", seen[600] = "", logged[200] = "";
     double retry = 0, texts = 0;
+    unsigned notes_logged = 0;
+    dmx_log(s, "thinkin DMX started");
     while (s->run) {
         unsigned char frame[NCH];
         pthread_mutex_lock(&s->mu);
@@ -238,24 +339,41 @@ static void *out_thread(void *arg) {
         memcpy(s->frame, frame, NCH);
         const double t = now_s();
         if (t - s->ports_at > 2) scan_ports(s);
-        char want[128] = "";
-        if (!strcmp(s->port_name, "Auto")) { if (s->nports > 2) memcpy(want, s->ports[2], 128); }
+        char want[128] = "", ports[600] = "";
+        /* Auto: the first FTDI port (every Enttec is FTDI), else a ttyUSB one; never an ACM one (the MPC's own
+         * devices may be ACM) */
+        if (!strcmp(s->port_name, "Auto")) { for (int i = 2; i < s->nports && !want[0]; i++) if (port_rank(s, i) <= 2) memcpy(want, s->ports[i], 128); }
         else if (strcmp(s->port_name, "Off")) memcpy(want, s->port_name, 128);
-        const int box = option_of(s->norm[kBox], 2);
+        const int box = option_of(s->norm[kBox], 3);
+        for (int i = 2, n = 0; i < s->nports; i++)
+            n += snprintf(ports + n, sizeof ports - (size_t)n, "%s%s [%s]", n ? ", " : "", s->ports[i], s->pinfo[i][0] ? s->pinfo[i] : "?");
         pthread_mutex_unlock(&s->mu);
+        if (strcmp(ports, seen)) { snprintf(seen, sizeof seen, "%s", ports); dmx_log(s, "serial ports: %s", ports[0] ? ports : "none"); }
 
         char st[200] = "";
         if (fd >= 0 && (strcmp(want, open_name) || box != box_open)) { close(fd); fd = -1; retry = 0; }
         if (fd < 0 && want[0] && t - retry > 2) {   /* (plugged back in: picked up again) */
             retry = t;
-            fd = serial_open(want, box);
-            if (fd >= 0) { memcpy(open_name, want, 128); box_open = box; }
+            fd = serial_open(want, 0);
+            if (fd < 0) dmx_log(s, "open %s failed: %s", want, strerror(errno));
+            else {
+                memcpy(open_name, want, 128); box_open = box;
+                kind = box == 2 ? 1 : 0;
+                if (box == 0) { kind = ask_pro(fd) || ask_pro(fd) ? 0 : 1; dmx_log(s, "%s: %s", want, kind ? "no answer to the USB Pro question: Open DMX" : "a DMX USB Pro answered"); }
+                if (kind == 1) { close(fd); fd = serial_open(want, 1); if (fd < 0) dmx_log(s, "reopen %s for Open DMX failed: %s", want, strerror(errno)); }
+                if (fd >= 0) dmx_log(s, "sending to %s as %s", want, KINDS[kind]);
+            }
         }
-        if (fd >= 0 && !send_frame(fd, box, frame)) { close(fd); fd = -1; retry = t; snprintf(st, sizeof st, "%s stopped answering (unplugged?). Trying again...", open_name); }
-        else if (fd >= 0) snprintf(st, sizeof st, "Sending to %s (%s)", open_name, BOXES[box]);
+        if (fd >= 0 && !send_frame(fd, kind, frame)) { dmx_log(s, "write to %s failed: %s", open_name, strerror(errno)); close(fd); fd = -1; retry = t; snprintf(st, sizeof st, "%s stopped answering (unplugged?). Trying again...", open_name); }
+        else if (fd >= 0) snprintf(st, sizeof st, "Sending to %s (%s)", open_name, KINDS[kind]);
         else if (!strcmp(s->port_name, "Off")) snprintf(st, sizeof st, "Output off");
-        else if (!want[0]) snprintf(st, sizeof st, "No DMX box found: plug in an Enttec DMX USB Pro");
+        else if (!want[0]) snprintf(st, sizeof st, "No Enttec found. Ports: %.150s", ports[0] ? ports : "none");
         else snprintf(st, sizeof st, "Could not open %s", want);
+        if (strcmp(st, logged) || s->nnotes / 50 != notes_logged / 50) {
+            snprintf(logged, sizeof logged, "%s", st);
+            notes_logged = s->nnotes;
+            dmx_log(s, "%s; notes received %u; out 1-8: %d %d %d %d %d %d %d %d", st, s->nnotes, frame[0], frame[1], frame[2], frame[3], frame[4], frame[5], frame[6], frame[7]);
+        }
 
         if (t - texts > 0.2) {   /* the readouts, 5 times a second at most */
             texts = t;
@@ -524,7 +642,7 @@ static int get_chunk(Plugin *s, void **out) {
     free(chunk_buf);
     chunk_buf = malloc(cap);
     if (!chunk_buf) { pthread_mutex_unlock(&s->mu); return 0; }
-    size_t n = (size_t)snprintf(chunk_buf, cap, "TDMX1\nport %s\nbox %d\nkey %d\npage %d\n", s->port_name, option_of(s->norm[kBox], 2), s->key, s->page);
+    size_t n = (size_t)snprintf(chunk_buf, cap, "TDMX1\nport %s\nbox2 %d\nkey %d\npage %d\n", s->port_name, option_of(s->norm[kBox], 3), s->key, s->page);
     for (int k = 0; k < NKEYS; k++) {
         const Look *g = &s->looks[k];
         if (!g->n && !g->name[0]) continue;
@@ -549,7 +667,8 @@ static void set_chunk(Plugin *s, const char *p, int len) {
     for (char *line = strtok(t + 6, "\n"); line; line = strtok(NULL, "\n")) {
         int a, b;
         if (!strncmp(line, "port ", 5)) { snprintf(s->port_name, sizeof s->port_name, "%s", line + 5); }
-        else if (sscanf(line, "box %d", &a) == 1) s->norm[kBox] = a ? 1.0f : 0.0f;
+        else if (sscanf(line, "box2 %d", &a) == 1 && a >= 0 && a <= 2) s->norm[kBox] = (float)a / 2;
+        else if (sscanf(line, "box %d", &a) == 1) s->norm[kBox] = a ? 1.0f : 0.5f;   /* (the first version: 0 USB Pro, 1 Open DMX) */
         else if (sscanf(line, "key %d", &a) == 1 && a >= 0 && a < NKEYS) s->key = a;
         else if (sscanf(line, "page %d", &a) == 1 && a >= 0 && a < NPAGES) s->page = a;
         else if (sscanf(line, "g %d %d", &a, &b) == 2 && a >= 0 && a < NKEYS) {
@@ -580,6 +699,7 @@ static void set_chunk(Plugin *s, const char *p, int len) {
 static void midi(Plugin *s, const unsigned char *m) {
     const int st = m[0] & 0xf0, d1 = m[1] & 0x7f, d2 = m[2] & 0x7f;
     if (st == 0x90 && d2 > 0) {
+        s->nnotes++;
         s->hitv[d1] = (float)d2 / 127.0f; s->hit[d1] = 1; s->held[d1] = (float)d2 / 127.0f;
         if (s->norm[kLearn] > 0.5f) {   /* Learn Key: the note played picks the key to edit */
             pthread_mutex_lock(&s->mu);
@@ -644,7 +764,7 @@ static int dmx_pick(AEffect *e, int list, int op, int i, char *out, int max) {
             if (g->n) snprintf(out, (size_t)max, "%s  %s%s(%d)", nn, g->name, g->name[0] ? " " : "", g->n);
             else snprintf(out, (size_t)max, "%s", nn);
         } else if (w == kPage) snprintf(out, (size_t)max, "Ch %d-%d", i * NFAD + 1, i * NFAD + NFAD);
-        else if (w == kPort) snprintf(out, (size_t)max, "%s", s->ports[i]);
+        else if (w == kPort) snprintf(out, (size_t)max, "%s%s%s", s->ports[i], s->pinfo[i][0] ? "  " : "", s->pinfo[i]);
         else if (w == kProj) snprintf(out, (size_t)max, "%s", base_name(s->proj[i]));
         else snprintf(out, (size_t)max, "%s (%d)", s->trk[i].name, s->trk[i].nlooks);
     } else if (op == PL_CHOOSE && i >= 0 && i < count_of(s, w)) {
@@ -676,6 +796,7 @@ static AEffect *make(audioMasterCallback master) {
     snprintf(s->status, sizeof s->status, "Starting");
     snprintf(s->sent[0], sizeof s->sent[0], "1-8:");
     snprintf(s->sent[1], sizeof s->sent[1], "9-16:");
+    find_log(s);
     scan_ports(s);
     s->norm[kKey] = (float)s->key / (NKEYS - 1);
     s->norm[kPort] = 0;

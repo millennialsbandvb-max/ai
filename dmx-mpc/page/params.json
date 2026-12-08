@@ -67,7 +67,7 @@
     {"key": "port", "name": "Port", "min": 0, "max": 1, "display": "string", "type": "stepper"},
     {"key": "port_prev", "name": "Port <", "options": ["Off", "On"], "momentary": true},
     {"key": "port_next", "name": "Port >", "options": ["Off", "On"], "momentary": true},
-    {"key": "box", "name": "Box", "options": ["USB Pro", "Open DMX"], "default": 0},
+    {"key": "box", "name": "Box", "options": ["Auto", "USB Pro", "Open DMX"], "default": 0},
     {"key": "sent1", "name": "Out 1-8", "min": 0, "max": 1, "display": "string", "type": "stepper"},
     {"key": "sent2", "name": "Out 9-16", "min": 0, "max": 1, "display": "string", "type": "stepper"},
     {"key": "proj", "name": "Project", "min": 0, "max": 1, "display": "string", "type": "stepper"},

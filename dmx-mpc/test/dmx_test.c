@@ -86,8 +86,19 @@ int main(int argc, char **argv) {
     setenv("DMX_PROJECTS", root, 1);
     setenv("DMX_PORT", port, 1);
     fclose(fopen(port, "w"));
+    /* a /dev with the MPC's own ACM device and an Enttec (FTDI) one, and their sysfs */
+    snprintf(cmd, sizeof cmd, "cd '%s' && mkdir -p dev sys/class/tty/ttyUSB0 sys/class/tty/ttyACM0 sys/devices/u/1-1/1-1:1.0/ttyUSB0 "
+             "sys/devices/u/1-2/1-2:1.0 && : > dev/ttyUSB0 && : > dev/ttyACM0 && echo 0403 > sys/devices/u/1-1/idVendor && "
+             "echo ENTTEC > sys/devices/u/1-1/manufacturer && echo 'DMX USB PRO' > sys/devices/u/1-1/product && "
+             "echo 1234 > sys/devices/u/1-2/idVendor && ln -s ../../../devices/u/1-1/1-1:1.0/ttyUSB0 sys/class/tty/ttyUSB0/device && "
+             "ln -s ../../../devices/u/1-2/1-2:1.0 sys/class/tty/ttyACM0/device", argv[2]);
+    if (system(cmd)) return 1;
+    char dev[600], sys[600];
+    snprintf(dev, sizeof dev, "%s/dev", argv[2]); snprintf(sys, sizeof sys, "%s/sys", argv[2]);
+    setenv("DMX_DEV", dev, 1); setenv("DMX_SYSFS", sys, 1); setenv("DMX_LOG", argv[2], 1);
 
     fx = load(argv[1]);
+    fx->setParameter(fx, param("Box"), 0.5f);   /* USB Pro (a file can't answer the Auto question) */
     char t[128];
     CHECK(fx->flags & (1 << 8), "an instrument (effFlagsIsSynth)");
     /* the port: step until it's our file */
@@ -106,7 +117,8 @@ int main(int argc, char **argv) {
     unsigned char ch[512];
     wait_frames();
     CHECK(last_packet(0, ch) && ch[0] == 0 && ch[2] == 0, "dark with no notes (Enttec packet ok)");
-    disp("Status", t); CHECK(strstr(t, "Sending to") != NULL, "status: %s", t);
+    for (int k = 0; k < 30; k++) { disp("Status", t); if (strstr(t, "Sending to")) break; usleep(100000); }   /* (slow under qemu) */
+    CHECK(strstr(t, "Sending to") != NULL, "status: %s", t);
     note(1, 60, 127); wait_frames();
     CHECK(last_packet(0, ch) && ch[0] == 255 && ch[1] == 0 && ch[2] == 40, "C3 lights Red wash: %d %d %d", ch[0], ch[1], ch[2]);
     note(1, 62, 127); wait_frames();
@@ -160,7 +172,7 @@ int main(int argc, char **argv) {
     press("Key <");
     disp("Look Values", t); CHECK(!strcmp(t, "20=200"), "restored look: %s", t);
     /* Open DMX */
-    fx->setParameter(fx, param("Box"), 1);
+    fx->setParameter(fx, param("Box"), 1);   /* Open DMX */
     fclose(fopen(port, "w"));
     note(1, 60, 127); usleep(300000);
     CHECK(last_packet(1, ch) && ch[0] == 255 && ch[2] == 40, "Open DMX frame: %d %d", ch[0], ch[2]);
@@ -169,6 +181,19 @@ int main(int argc, char **argv) {
     usleep(300000);
     disp("Status", t); CHECK(!strcmp(t, "Output off"), "off: %s", t);
     fx->dispatcher(fx, effClose, 0, 0, NULL, 0);
+    /* Auto: picks the FTDI (Enttec) port, not the ACM one; a box that doesn't answer is taken as Open DMX */
+    fx = load(argv[1]);
+    usleep(1500000);   /* (it asks twice, ~300 ms each) */
+    char want[700];
+    snprintf(want, sizeof want, "Sending to %s/ttyUSB0 (Open DMX)", dev);
+    disp("Status", t); CHECK(!strncmp(t, want, 72), "auto: %s", t);
+    { char acm[700]; snprintf(acm, sizeof acm, "%s/ttyACM0", dev); FILE *g = fopen(acm, "rb"); fseek(g, 0, SEEK_END);
+      CHECK(ftell(g) == 0, "nothing sent to the ACM device"); fclose(g); }
+    fx->dispatcher(fx, effClose, 0, 0, NULL, 0);
+    { char lp[700], all[20000] = ""; snprintf(lp, sizeof lp, "%s/thinkin-dmx-log.txt", argv[2]); FILE *g = fopen(lp, "r");
+      size_t n = g ? fread(all, 1, sizeof all - 1, g) : 0; all[n] = 0; if (g) fclose(g);
+      CHECK(strstr(all, "ttyUSB0 [ENTTEC DMX USB PRO]") != NULL, "the log names the ports");
+      CHECK(strstr(all, "notes received") != NULL, "the log counts notes"); }
     printf(failures ? "FAILED (%d)\n" : "PASSED\n", failures);
     return failures != 0;
 }
