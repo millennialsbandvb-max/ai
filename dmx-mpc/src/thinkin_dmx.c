@@ -112,7 +112,7 @@ typedef struct {
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
 static void note_name(int n, char *t, int max) {
     static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-    snprintf(t, (size_t)max, "%s%d", N[(n & 127) % 12], (n & 127) / 12 - 2);   /* (thinkin and Logic: middle C, 60, is C3) */
+    snprintf(t, (size_t)max, "%s%d (%d)", N[(n & 127) % 12], (n & 127) / 12 - 1, n & 127);   /* standard MIDI names (the user's ask): 60 = C4, with the note number */
 }
 static void text_changed(Plugin *s, int i) { s->repaint[i] = 2; s->update_display = 1; }
 static void look_text(Plugin *s) { text_changed(s, kInfo1); text_changed(s, kInfo2); s->automate[kKey] = 1; }
@@ -626,7 +626,7 @@ out:
 static float getParameter(AEffect *e, int32_t i) { Plugin *s = (Plugin *)e->object; return i >= 0 && i < kNumParams ? s->norm[i] : 0; }
 
 static void look_summary(const Look *g, int key, char *t1, char *t2, int max) {
-    char nn[12];
+    char nn[24];
     note_name(key, nn, sizeof nn);
     if (!g->n) { snprintf(t1, (size_t)max, "%s: empty%s%s", nn, g->name[0] ? " - " : "", g->name); snprintf(t2, (size_t)max, "Set faders, then Store Faders"); return; }
     snprintf(t1, (size_t)max, "%s: %s%s%d channel%s", nn, g->name, g->name[0] ? " - " : "", g->n, g->n == 1 ? "" : "s");
@@ -640,7 +640,7 @@ static void display(Plugin *s, int i, char *t, int max) {
     char a[96], b[96];
     switch (i) {
     case kStatus: snprintf(t, (size_t)max, "%s", s->status); break;
-    case kKey: { char nn[12]; note_name(s->key, nn, sizeof nn); snprintf(t, (size_t)max, "%s%s%s", nn, s->looks[s->key].name[0] ? "  " : "", s->looks[s->key].name); break; }
+    case kKey: { char nn[24]; note_name(s->key, nn, sizeof nn); snprintf(t, (size_t)max, "%s%s%s", nn, s->looks[s->key].name[0] ? "  " : "", s->looks[s->key].name); break; }
     case kInfo1: look_summary(&s->looks[s->key], s->key, t, b, max); break;
     case kInfo2: look_summary(&s->looks[s->key], s->key, a, t, max); break;
     case kPage: snprintf(t, (size_t)max, "Ch %d-%d", s->page * NFAD + 1, s->page * NFAD + NFAD); break;
@@ -788,7 +788,7 @@ static int dmx_pick(AEffect *e, int list, int op, int i, char *out, int max) {
     else if (op == PL_CURRENT) r = current_of(s, w);
     else if (op == PL_NAME && i >= 0 && i < count_of(s, w)) {
         if (w == kKey) {
-            char nn[12]; note_name(i, nn, sizeof nn);
+            char nn[24]; note_name(i, nn, sizeof nn);
             const Look *g = &s->looks[i];
             if (g->n) snprintf(out, (size_t)max, "%s  %s%s(%d)", nn, g->name, g->name[0] ? " " : "", g->n);
             else snprintf(out, (size_t)max, "%s", nn);

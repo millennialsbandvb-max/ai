@@ -111,7 +111,7 @@ int main(int argc, char **argv) {
     disp("DMX Track", t); CHECK(!strcmp(t, "Stage Lights"), "first DMX track: %s", t);
     press("Import Looks");
     disp("Import", t); CHECK(strstr(t, "Imported 2 looks") != NULL, "%s", t);
-    disp("Key", t); CHECK(!strcmp(t, "C3  Red wash"), "key: %s", t);
+    disp("Key", t); CHECK(!strcmp(t, "C4 (60)  Red wash"), "key: %s", t);
     disp("Look Values", t); CHECK(!strcmp(t, "1=255 2=0 3=40"), "look values: %s", t);
 
     unsigned char ch[512];
@@ -160,7 +160,7 @@ int main(int argc, char **argv) {
     /* learn */
     fx->setParameter(fx, param("Learn Key"), 1);
     note(1, 62, 100); note(0, 62, 0);
-    disp("Key", t); CHECK(!strcmp(t, "D3  Blue"), "learned key: %s", t);
+    disp("Key", t); CHECK(!strcmp(t, "D4 (62)  Blue"), "learned key: %s", t);
     /* the chunk */
     void *data = NULL;
     const int len = (int)fx->dispatcher(fx, effGetChunk, 0, 0, &data, 0);
@@ -170,7 +170,7 @@ int main(int argc, char **argv) {
     fx->dispatcher(fx, effClose, 0, 0, NULL, 0);
     fx = load(argv[1]);
     fx->dispatcher(fx, effSetChunk, 0, len, copy, 0);
-    disp("Key", t); CHECK(!strcmp(t, "D3  Blue"), "restored key: %s", t);
+    disp("Key", t); CHECK(!strcmp(t, "D4 (62)  Blue"), "restored key: %s", t);
     disp("Port", t); CHECK(!strncmp(t, port, 72), "restored port");
     press("Key <");
     disp("Look Values", t); CHECK(!strcmp(t, "20=200"), "restored look: %s", t);
