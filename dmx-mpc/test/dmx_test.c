@@ -161,6 +161,30 @@ int main(int argc, char **argv) {
     fx->setParameter(fx, param("Learn Key"), 1);
     note(1, 62, 100); note(0, 62, 0);
     disp("Key", t); CHECK(!strcmp(t, "D4 (62)  Blue"), "learned key: %s", t);
+    /* Same As: C#4 plays C4's look; Length / Fade */
+    for (int k = 0; k < 130; k++) { disp("Key", t); if (!strncmp(t, "D#4 (63)", 8)) break; press("Key >"); }
+    for (int k = 0; k < 140; k++) { disp("Same As", t); if (!strcmp(t, "Same as C4 (60)")) break; press("Same As >"); }
+    disp("Same As", t); CHECK(!strcmp(t, "Same as C4 (60)"), "D#4 linked: %s", t);
+    disp("Key", t); CHECK(!strcmp(t, "D#4 (63)  Red wash"), "D#4 shows the shared look: %s", t);
+    note(1, 63, 127); wait_frames();
+    CHECK(last_packet(0, ch) && ch[0] == 255 && ch[2] == 40, "D#4 lights Red wash: %d %d", ch[0], ch[2]);
+    note(0, 63, 0); wait_frames();
+    CHECK(last_packet(0, ch) && ch[0] == 0, "off with its note (Length: Note)");
+    fx->setParameter(fx, param("Length"), 0.5f);   /* 0.05 * 600^0.5 = 1.22 s */
+    disp("Length", t); CHECK(!strcmp(t, "1.22 s"), "length %s", t);
+    note(1, 63, 127); note(0, 63, 0); usleep(600000);
+    CHECK(last_packet(0, ch) && ch[0] == 255, "a short hit stays on for its Length (0.6 s in: %d)", ch[0]);
+    usleep(900000);
+    CHECK(last_packet(0, ch) && ch[0] == 0, "and goes dark after it (%d)", ch[0]);
+    fx->setParameter(fx, param("Fade"), 0.5f);   /* 2.5 s */
+    fx->setParameter(fx, param("Length"), 0.0f);
+    note(1, 63, 127); note(0, 63, 0); usleep(1300000);
+    CHECK(last_packet(0, ch) && ch[0] > 60 && ch[0] < 220, "fading out after the note: %d at ~1.25 s of 2.5", ch[0]);
+    usleep(1600000);
+    CHECK(last_packet(0, ch) && ch[0] == 0, "faded out (%d)", ch[0]);
+    fx->setParameter(fx, param("Fade"), 0.0f);
+    fx->setParameter(fx, param("Length"), 0.5f);   /* (kept for the chunk check) */
+    for (int k = 0; k < 130; k++) { disp("Key", t); if (!strncmp(t, "D4 (62)", 7)) break; press("Key >"); }
     /* the chunk */
     void *data = NULL;
     const int len = (int)fx->dispatcher(fx, effGetChunk, 0, 0, &data, 0);
@@ -171,6 +195,10 @@ int main(int argc, char **argv) {
     fx = load(argv[1]);
     fx->dispatcher(fx, effSetChunk, 0, len, copy, 0);
     disp("Key", t); CHECK(!strcmp(t, "D4 (62)  Blue"), "restored key: %s", t);
+    for (int k = 0; k < 130; k++) { disp("Key", t); if (!strncmp(t, "D#4 (63)", 8)) break; press("Key >"); }
+    disp("Same As", t); CHECK(!strcmp(t, "Same as C4 (60)"), "restored link: %s", t);
+    disp("Length", t); CHECK(!strcmp(t, "1.22 s"), "restored length: %s", t);
+    for (int k = 0; k < 130; k++) { disp("Key", t); if (!strncmp(t, "D4 (62)", 7)) break; press("Key >"); }
     disp("Port", t); CHECK(!strncmp(t, port, 72), "restored port");
     press("Key <");
     disp("Look Values", t); CHECK(!strcmp(t, "20=200"), "restored look: %s", t);

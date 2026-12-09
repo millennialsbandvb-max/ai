@@ -78,11 +78,17 @@
     {"key": "track_next", "name": "DMX Track >", "options": ["Off", "On"], "momentary": true},
     {"key": "import", "name": "Import Looks", "options": ["Off", "On"], "momentary": true},
     {"key": "istat", "name": "Import", "min": 0, "max": 1, "display": "string", "type": "stepper"},
+    {"key": "link", "name": "Same As", "min": 0, "max": 1, "display": "string", "type": "stepper"},
+    {"key": "link_prev", "name": "Same As <", "options": ["Off", "On"], "momentary": true},
+    {"key": "link_next", "name": "Same As >", "options": ["Off", "On"], "momentary": true},
+    {"key": "len", "name": "Length", "min": 0, "max": 1, "default": 0},
+    {"key": "fade", "name": "Fade", "min": 0, "max": 1, "default": 0},
     {"key": "key__list", "name": "Keys List", "options": ["Closed", "Open"]},
     {"key": "page__list", "name": "Fader Pages List", "options": ["Closed", "Open"]},
     {"key": "port__list", "name": "DMX Ports List", "options": ["Closed", "Open"]},
     {"key": "proj__list", "name": "thinkin Projects List", "options": ["Closed", "Open"]},
     {"key": "track__list", "name": "DMX Tracks List", "options": ["Closed", "Open"]},
+    {"key": "link__list", "name": "Same As List", "options": ["Closed", "Open"]},
     {"key": "pick_1", "name": "List 1", "options": ["Off", "On"], "display": "string"},
     {"key": "pick_2", "name": "List 2", "options": ["Off", "On"], "display": "string"},
     {"key": "pick_3", "name": "List 3", "options": ["Off", "On"], "display": "string"},
@@ -115,6 +121,7 @@
     {"key": "page__sel", "name": "Fader Pages Sel", "options": ["Off", "On"], "momentary": true},
     {"key": "port__sel", "name": "DMX Ports Sel", "options": ["Off", "On"], "momentary": true},
     {"key": "proj__sel", "name": "thinkin Projects Sel", "options": ["Off", "On"], "momentary": true},
-    {"key": "track__sel", "name": "DMX Tracks Sel", "options": ["Off", "On"], "momentary": true}
+    {"key": "track__sel", "name": "DMX Tracks Sel", "options": ["Off", "On"], "momentary": true},
+    {"key": "link__sel", "name": "Same As Sel", "options": ["Off", "On"], "momentary": true}
   ]
 }
