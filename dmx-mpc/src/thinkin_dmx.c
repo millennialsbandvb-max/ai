@@ -41,7 +41,7 @@ enum {
     kStatus, kKey, kKeyPrev, kKeyNext, kLearn, kShow, kStore, kAdd, kClear, kInfo1, kInfo2,
     kPage, kPagePrev, kPageNext, kRelease, kFad0, kFc0 = kFad0 + NFAD, kFv0 = kFc0 + NFAD,
     kPort = kFv0 + NFAD, kPortPrev, kPortNext, kBox, kSent1, kSent2,
-    kProj, kProjPrev, kProjNext, kTrack, kTrackPrev, kTrackNext, kImport, kIStat, kLink, kLinkPrev, kLinkNext, kLen, kFade, kNumParams
+    kProj, kProjPrev, kProjNext, kTrack, kTrackPrev, kTrackNext, kImport, kIStat, kLink, kLinkPrev, kLinkNext, kLen, kFade, kLook, kLookPrev, kLookNext, kOct, kOctPrev, kOctNext, kAddPlay, kPInfo, kPiano0, kNumParams = kPiano0 + 24
 };
 #define RO(k, n) PRESET(k, n)   /* a read-only text (the page's readouts) */
 static ParamDef P[kNumParams] = {
@@ -59,9 +59,29 @@ static ParamDef P[kNumParams] = {
     [kTrackNext] = BUTTON("track_next", "DMX Track >"), [kImport] = BUTTON("import", "Import Looks"), [kIStat] = RO("istat", "Import"),
     [kLink] = PRESET("link", "Same As"), [kLinkPrev] = BUTTON("link_prev", "Same As <"), [kLinkNext] = BUTTON("link_next", "Same As >"),
     [kLen] = LIN("len", "Length", 0, 1, 0, ""), [kFade] = LIN("fade", "Fade", 0, 1, 0, ""),
+    [kLook] = PRESET("look", "Look"), [kLookPrev] = BUTTON("look_prev", "Look <"), [kLookNext] = BUTTON("look_next", "Look >"),
+    [kOct] = PRESET("oct", "Octave"), [kOctPrev] = BUTTON("oct_prev", "Octave <"), [kOctNext] = BUTTON("oct_next", "Octave >"),
+    [kAddPlay] = TOGGLE("addplay", "Add by Playing", 0), [kPInfo] = RO("pinfo", "Keys Info"),
 };
 static char PKEYS[3][NFAD][8], PNAMES[3][NFAD][16];
-static void fill_params(void) {   /* the faders, their channel numbers and values */
+/* the KEYS page's piano: two octaves; white keys one row (pw_1..14), black keys in groups over them (C#/D#: pa, pc;
+ * F#/G#/A#: pb, pd), each a lit tile while that key plays the selected look */
+#define NPIANO 24
+#define NOCT 10   /* the piano starts at C-1, C0, ... C8 (it shows two octaves) */
+static char PIANOKEY[NPIANO][8];
+static int piano_semi_is_black(int st) { const int r = st % 12; return r == 1 || r == 3 || r == 6 || r == 8 || r == 10; }
+static void piano_keys(void) {
+    static const int WHITE[7] = {0, 2, 4, 5, 7, 9, 11};
+    for (int o = 0; o < 2; o++) {
+        for (int w = 0; w < 7; w++) snprintf(PIANOKEY[o * 12 + WHITE[w]], 8, "pw_%d", o * 7 + w + 1);
+        snprintf(PIANOKEY[o * 12 + 1], 8, "p%c_1", o ? 'c' : 'a'); snprintf(PIANOKEY[o * 12 + 3], 8, "p%c_2", o ? 'c' : 'a');
+        snprintf(PIANOKEY[o * 12 + 6], 8, "p%c_1", o ? 'd' : 'b'); snprintf(PIANOKEY[o * 12 + 8], 8, "p%c_2", o ? 'd' : 'b');
+        snprintf(PIANOKEY[o * 12 + 10], 8, "p%c_3", o ? 'd' : 'b');
+    }
+}
+static void fill_params(void) {   /* the faders, their channel numbers and values; the piano keys */
+    piano_keys();
+    for (int k = 0; k < NPIANO; k++) P[kPiano0 + k] = (ParamDef)TOGGLE(PIANOKEY[k], PIANOKEY[k], 0);
     for (int k = 0; k < NFAD; k++) {
         snprintf(PKEYS[0][k], 8, "f_%d", k + 1); snprintf(PNAMES[0][k], 16, "Fader %d", k + 1);
         snprintf(PKEYS[1][k], 8, "fc_%d", k + 1); snprintf(PNAMES[1][k], 16, "Fader %d Ch", k + 1);
@@ -72,7 +92,7 @@ static void fill_params(void) {   /* the faders, their channel numbers and value
     }
 }
 static int is_text(int i) {
-    return i == kStatus || i == kInfo1 || i == kInfo2 || i == kSent1 || i == kSent2 || i == kIStat || (i >= kFc0 && i < kPort);
+    return i == kStatus || i == kInfo1 || i == kInfo2 || i == kSent1 || i == kSent2 || i == kIStat || i == kPInfo || (i >= kFc0 && i < kPort);
 }
 
 /* a look; len: how long it stays on after its note (0 = while the note is held), fade: how long it then takes to go dark */
@@ -99,7 +119,8 @@ typedef struct {
     volatile float hitv[NKEYS];
     volatile double ton[NKEYS], toff[NKEYS];   /* the note's last on, its off (0: still held) */
     volatile unsigned char alive[NKEYS];       /* on, or still in its length / fade */
-    int link[NKEYS];                           /* "Same As": the key whose look this key plays (-1: its own) */
+    int link[NKEYS];
+    int oct;                                   /* the KEYS page's piano starts at note oct * 12 */                           /* "Same As": the key whose look this key plays (-1: its own) */
     int key, page, port, nports;
     char ports[MAXPORTS][128];    /* [0] Auto, [1] Off, then the found ones */
     char pinfo[MAXPORTS][64];     /* the USB device's maker / product (sysfs), "" if none */
@@ -144,8 +165,20 @@ static int resolve(const Plugin *s, int n) {   /* the key whose look note n play
     for (int hop = 0; hop < 8 && s->link[n] >= 0 && s->link[n] != n; hop++) n = s->link[n];
     return n;
 }
-static void key_controls(Plugin *s) {   /* Same As, Length, Fade follow the selected key */
+static void piano_show(Plugin *s) {   /* the KEYS page follows the selected look and octave */
+    const int target = resolve(s, s->key);
+    for (int k = 0; k < NPIANO; k++) {
+        const int n = s->oct * 12 + k;
+        const float v = n < NKEYS && resolve(s, n) == target ? 1.0f : 0.0f;
+        s->norm[kPiano0 + k] = v; s->repaint[kPiano0 + k] = 2;
+    }
+    set_stepper(s, kLook, s->key, NKEYS);
+    set_stepper(s, kOct, s->oct, NOCT);
+    s->repaint[kPInfo] = 2;
+}
+static void key_controls(Plugin *s) {   /* Same As, Length, Fade, the piano follow the selected key */
     const Look *g = &s->looks[resolve(s, s->key)];
+    piano_show(s);
     set_stepper(s, kLink, s->link[s->key] + 1, NKEYS + 1);
     s->norm[kLen] = len_norm(g->len); s->automate[kLen] = 1;
     s->norm[kFade] = fade_norm(g->fade); s->automate[kFade] = 1;
@@ -154,6 +187,21 @@ static void set_key(Plugin *s, int k) {
     if (k < 0 || k >= NKEYS) return;
     s->key = k;
     set_stepper(s, kKey, k, NKEYS);
+    key_controls(s);
+    look_text(s);
+}
+static void piano_key(Plugin *s, int k, int on) {   /* (mu held) a piano key tapped: it plays the selected look, or its own */
+    const int n = s->oct * 12 + k, target = resolve(s, s->key);
+    if (n >= NKEYS) { piano_show(s); return; }
+    if (on && resolve(s, n) != target && n != target) { s->link[n] = target; for (int q = 0; q < NKEYS; q++) if (s->link[q] == n) s->link[q] = target; }
+    else if (!on && n != target && s->link[n] >= 0 && resolve(s, n) == target) s->link[n] = -1;
+    key_controls(s);
+    look_text(s);
+}
+static void piano_key_note(Plugin *s, int n) {   /* (mu held) note n joins the selected look */
+    const int target = resolve(s, s->key);
+    s->link[n] = target;
+    for (int q = 0; q < NKEYS; q++) if (s->link[q] == n) s->link[q] = target;
     key_controls(s);
     look_text(s);
 }
@@ -596,7 +644,8 @@ static void process(AEffect *e, float **in, float **out, int32_t n) {
 }
 
 static void step_list(Plugin *s, int which, int dir) {   /* (mu held) the < > arrows */
-    if (which == kKey) set_key(s, (s->key + dir + NKEYS) % NKEYS);
+    if (which == kKey || which == kLook) set_key(s, (s->key + dir + NKEYS) % NKEYS);
+    else if (which == kOct) { s->oct = (s->oct + dir + NOCT) % NOCT; piano_show(s); }
     else if (which == kLink) {   /* Off, then every key but this one */
         int t = s->link[s->key] + 1;
         do t = (t + dir + NKEYS + 1) % (NKEYS + 1); while (t - 1 == s->key);
@@ -619,18 +668,18 @@ static void step_list(Plugin *s, int which, int dir) {   /* (mu held) the < > ar
     }
 }
 static int count_of(Plugin *s, int which) {
-    return which == kKey ? NKEYS : which == kLink ? NKEYS + 1 : which == kPage ? NPAGES : which == kPort ? s->nports : which == kProj ? s->nproj : s->ntrk;
+    return which == kKey || which == kLook ? NKEYS : which == kOct ? NOCT : which == kLink ? NKEYS + 1 : which == kPage ? NPAGES : which == kPort ? s->nports : which == kProj ? s->nproj : s->ntrk;
 }
 static int current_of(Plugin *s, int which) {
-    return which == kKey ? s->key : which == kLink ? s->link[s->key] + 1 : which == kPage ? s->page : which == kPort ? s->port : which == kProj ? s->cur_proj : s->cur_trk;
+    return which == kKey || which == kLook ? s->key : which == kOct ? s->oct : which == kLink ? s->link[s->key] + 1 : which == kPage ? s->page : which == kPort ? s->port : which == kProj ? s->cur_proj : s->cur_trk;
 }
 static void setParameter(AEffect *e, int32_t i, float v) {
     Plugin *s = (Plugin *)e->object;
     if (i < 0 || i >= kNumParams || is_text(i)) return;
     v = clampf(v, 0, 1);
     pthread_mutex_lock(&s->mu);
-    static const int STEPPERS[] = {kKey, kPage, kPort, kProj, kTrack, kLink};
-    for (int k = 0; k < 6; k++) {
+    static const int STEPPERS[] = {kKey, kPage, kPort, kProj, kTrack, kLink, kLook, kOct};
+    for (int k = 0; k < 8; k++) {
         const int st = STEPPERS[k];
         if (i == st + 1 || i == st + 2) {   /* the arrows (momentary) */
             if (v > 0.5f) step_list(s, st, i == st + 1 ? -1 : 1);
@@ -645,6 +694,7 @@ static void setParameter(AEffect *e, int32_t i, float v) {
             goto out;
         }
     }
+    if (i >= kPiano0 && i < kPiano0 + NPIANO) { piano_key(s, i - kPiano0, v > 0.5f); goto out; }
     if (i >= kFad0 && i < kFad0 + NFAD) {   /* a live fader: the bottom is "released" */
         const int step = (int)lrintf(v * 256), c = s->page * NFAD + (i - kFad0);
         s->live[c] = step <= 0 ? -1 : step - 1;
@@ -657,6 +707,7 @@ static void setParameter(AEffect *e, int32_t i, float v) {
     case kClear:   /* a linked key: back to its own look; else its look emptied */
         if (v > 0.5f) { if (s->link[s->key] >= 0) set_link(s, -1); else { Look *g = &s->looks[s->key]; g->n = 0; g->name[0] = 0; g->len = g->fade = 0; key_controls(s); look_text(s); } }
         s->norm[i] = 0; break;
+    case kAddPlay: s->norm[i] = v > 0.5f ? 1.0f : 0.0f; s->update_display = 1; break;
     case kLen: s->norm[i] = v; s->looks[resolve(s, s->key)].len = len_secs(v); s->update_display = 1; break;
     case kFade: s->norm[i] = v; s->looks[resolve(s, s->key)].fade = fade_secs(v); s->update_display = 1; break;
     case kRelease: if (v > 0.5f) { for (int c = 0; c < NCH; c++) s->live[c] = -1; faders_show(s); } s->norm[i] = 0; break;
@@ -687,6 +738,20 @@ static void display(Plugin *s, int i, char *t, int max) {
     switch (i) {
     case kStatus: snprintf(t, (size_t)max, "%s", s->status); break;
     case kKey: { char nn[24]; const Look *g = &s->looks[resolve(s, s->key)]; note_name(s->key, nn, sizeof nn); snprintf(t, (size_t)max, "%s%s%s", nn, g->name[0] ? "  " : "", g->name); break; }
+    case kLook: { char nn[24]; const Look *g = &s->looks[resolve(s, s->key)]; note_name(resolve(s, s->key), nn, sizeof nn);
+                  snprintf(t, (size_t)max, "%s%s%s", nn, g->name[0] ? "  " : "", g->name); break; }
+    case kOct: { char a1[24], b1[24]; note_name(s->oct * 12, a1, sizeof a1); note_name(s->oct * 12 + NPIANO - 1 > 127 ? 127 : s->oct * 12 + NPIANO - 1, b1, sizeof b1);
+                 snprintf(t, (size_t)max, "%s to %s", a1, b1); break; }
+    case kAddPlay: snprintf(t, (size_t)max, "%s", s->norm[i] > 0.5f ? "On: play notes to add" : "Off"); break;
+    case kPInfo: {   /* every key on the selected look */
+        const int target = resolve(s, s->key);
+        int n = snprintf(t, (size_t)max, "Plays this look:"), cnt = 0;
+        for (int q = 0; q < NKEYS && n < max - 10; q++) if (resolve(s, q) == target) {
+            char nn[24]; note_name(q, nn, sizeof nn); char *sp = strchr(nn, ' '); if (sp) *sp = 0;
+            n += snprintf(t + n, (size_t)(max - n), " %s", nn); cnt++;
+        }
+        if (n >= max - 10) snprintf(t + max - 5, 5, " ...");
+        (void)cnt; break; }
     case kLink: if (s->link[s->key] < 0) snprintf(t, (size_t)max, "Its own look"); else { char nn[24]; note_name(s->link[s->key], nn, sizeof nn); snprintf(t, (size_t)max, "Same as %s", nn); } break;
     case kLen: { const float v = len_secs(s->norm[i]); if (v <= 0) snprintf(t, (size_t)max, "Note"); else snprintf(t, (size_t)max, v < 10 ? "%.2f s" : "%.1f s", v); break; }
     case kFade: { const float v = fade_secs(s->norm[i]); if (v < 0.005f) snprintf(t, (size_t)max, "Off"); else snprintf(t, (size_t)max, "%.2f s", v); break; }
@@ -704,7 +769,14 @@ static void display(Plugin *s, int i, char *t, int max) {
         if (i >= kFad0 && i < kFad0 + NFAD) { const int v = s->live[s->page * NFAD + i - kFad0]; if (v < 0) snprintf(t, (size_t)max, "--"); else snprintf(t, (size_t)max, "%d", v); }
         else if (i >= kFc0 && i < kFc0 + NFAD) snprintf(t, (size_t)max, "%d", s->page * NFAD + i - kFc0 + 1);
         else if (i >= kFv0 && i < kFv0 + NFAD) { const int v = s->live[s->page * NFAD + i - kFv0]; if (v < 0) snprintf(t, (size_t)max, "--"); else snprintf(t, (size_t)max, "%d", v); }
-        else if (i == kLinkPrev) snprintf(t, (size_t)max, "<");
+        else if (i >= kPiano0 && i < kPiano0 + NPIANO) {
+            const int n = s->oct * 12 + i - kPiano0;
+            if (n > 127) snprintf(t, (size_t)max, " ");
+            else { static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+                   if (piano_semi_is_black(n)) snprintf(t, (size_t)max, "%s", N[n % 12]); else snprintf(t, (size_t)max, "%s%d", N[n % 12], n / 12 - 1); }
+        }
+        else if (i == kLinkPrev || i == kLookPrev || i == kOctPrev) snprintf(t, (size_t)max, "<");
+        else if (i == kLookNext || i == kOctNext) snprintf(t, (size_t)max, ">");
         else if (i == kLinkNext) snprintf(t, (size_t)max, ">");
         else if (i == kKeyPrev || i == kPagePrev || i == kPortPrev || i == kProjPrev || i == kTrackPrev) snprintf(t, (size_t)max, "<");
         else if (i == kKeyNext || i == kPageNext || i == kPortNext || i == kProjNext || i == kTrackNext) snprintf(t, (size_t)max, ">");
@@ -722,7 +794,7 @@ static int get_chunk(Plugin *s, void **out) {
     free(chunk_buf);
     chunk_buf = malloc(cap);
     if (!chunk_buf) { pthread_mutex_unlock(&s->mu); return 0; }
-    size_t n = (size_t)snprintf(chunk_buf, cap, "TDMX1\nport %s\nbox2 %d\nkey %d\npage %d\n", s->port_name, option_of(s->norm[kBox], 3), s->key, s->page);
+    size_t n = (size_t)snprintf(chunk_buf, cap, "TDMX1\nport %s\nbox2 %d\nkey %d\npage %d\noct %d\n", s->port_name, option_of(s->norm[kBox], 3), s->key, s->page, s->oct);
     for (int k = 0; k < NKEYS; k++) {
         const Look *g = &s->looks[k];
         if (!g->n && !g->name[0] && g->len <= 0 && g->fade <= 0) continue;
@@ -753,6 +825,7 @@ static void set_chunk(Plugin *s, const char *p, int len) {
         else if (sscanf(line, "box %d", &a) == 1) s->norm[kBox] = a ? 1.0f : 0.5f;   /* (the first version: 0 USB Pro, 1 Open DMX) */
         else if (sscanf(line, "key %d", &a) == 1 && a >= 0 && a < NKEYS) s->key = a;
         else if (sscanf(line, "page %d", &a) == 1 && a >= 0 && a < NPAGES) s->page = a;
+        else if (sscanf(line, "oct %d", &a) == 1 && a >= 0 && a < NOCT) s->oct = a;
         else if (sscanf(line, "l %d %d", &a, &b) == 2 && a >= 0 && a < NKEYS && b >= 0 && b < NKEYS && a != b) s->link[a] = b;
         else if (sscanf(line, "g %d %d", &a, &b) == 2 && a >= 0 && a < NKEYS) {
             Look *g = &s->looks[a];
@@ -791,7 +864,12 @@ static void midi(Plugin *s, const unsigned char *m) {
         s->nnotes++;
         s->hitv[d1] = (float)d2 / 127.0f; s->held[d1] = (float)d2 / 127.0f;
         s->ton[d1] = now_s(); s->toff[d1] = 0; s->alive[d1] = 1; s->hit[d1] = 1;
-        if (s->norm[kLearn] > 0.5f) {   /* Learn Key: the note played picks the key to edit */
+        if (s->norm[kAddPlay] > 0.5f) {   /* Add by Playing: the note played joins the selected look */
+            pthread_mutex_lock(&s->mu);
+            const int target = resolve(s, s->key);
+            if (d1 != target && resolve(s, d1) != target) piano_key_note(s, d1);
+            pthread_mutex_unlock(&s->mu);
+        } else if (s->norm[kLearn] > 0.5f) {   /* Learn Key: the note played picks the key to edit */
             pthread_mutex_lock(&s->mu);
             s->norm[kLearn] = 0; s->automate[kLearn] = 1;
             set_key(s, d1);
@@ -837,7 +915,7 @@ static intptr_t dispatcher(AEffect *e, int32_t op, int32_t idx, intptr_t val, vo
 }
 
 /* full-page lists: Keys, Fader Pages, Ports, Projects, DMX Tracks */
-static const int LIST_PARAM[] = {kKey, kPage, kPort, kProj, kTrack, kLink};
+static const int LIST_PARAM[] = {kKey, kPage, kPort, kProj, kTrack, kLink, kLook};
 static int dmx_pick(AEffect *e, int list, int op, int i, char *out, int max) {
     Plugin *s = (Plugin *)e->object;
     const int w = LIST_PARAM[list];
@@ -848,7 +926,7 @@ static int dmx_pick(AEffect *e, int list, int op, int i, char *out, int max) {
     if (op == PL_COUNT) r = count_of(s, w);
     else if (op == PL_CURRENT) r = current_of(s, w);
     else if (op == PL_NAME && i >= 0 && i < count_of(s, w)) {
-        if (w == kKey) {
+        if (w == kKey || w == kLook) {
             char nn[24]; note_name(i, nn, sizeof nn);
             const Look *g = &s->looks[i];
             if (g->n) snprintf(out, (size_t)max, "%s  %s%s(%d)", nn, g->name, g->name[0] ? " " : "", g->n);
@@ -862,7 +940,7 @@ static int dmx_pick(AEffect *e, int list, int op, int i, char *out, int max) {
         else if (w == kProj) snprintf(out, (size_t)max, "%s", base_name(s->proj[i]));
         else snprintf(out, (size_t)max, "%s (%d)", s->trk[i].name, s->trk[i].nlooks);
     } else if (op == PL_CHOOSE && i >= 0 && i < count_of(s, w)) {
-        if (w == kKey) set_key(s, i);
+        if (w == kKey || w == kLook) set_key(s, i);
         else if (w == kLink) set_link(s, i - 1);
         else if (w == kPage) { s->page = i; faders_show(s); }
         else if (w == kPort) { s->port = i; memcpy(s->port_name, s->ports[i], 128); set_stepper(s, kPort, i, s->nports); }
@@ -872,9 +950,9 @@ static int dmx_pick(AEffect *e, int list, int op, int i, char *out, int max) {
     pthread_mutex_unlock(&s->mu);
     return r;
 }
-static const char *const LIST_KEYS[] = {"key", "page", "port", "proj", "track", "link"};
-static const char *const LIST_TITLES[] = {"Keys", "Fader Pages", "DMX Ports", "thinkin Projects", "DMX Tracks", "Same As"};
-static const PickLists LISTS = {6, LIST_KEYS, LIST_TITLES, dmx_pick, 0};
+static const char *const LIST_KEYS[] = {"key", "page", "port", "proj", "track", "link", "look"};
+static const char *const LIST_TITLES[] = {"Keys", "Fader Pages", "DMX Ports", "thinkin Projects", "DMX Tracks", "Same As", "Looks"};
+static const PickLists LISTS = {7, LIST_KEYS, LIST_TITLES, dmx_pick, 0};
 
 static AEffect *make(audioMasterCallback master) {
     fill_params();
@@ -885,6 +963,7 @@ static AEffect *make(audioMasterCallback master) {
     for (int i = 0; i < kNumParams; i++) s->norm[i] = pn(&P[i], P[i].def);
     for (int c = 0; c < NCH; c++) s->live[c] = -1;
     for (int k = 0; k < NKEYS; k++) s->link[k] = -1;
+    s->oct = 4;   /* the piano: C3 (48) to B4 */
     s->key = 60;   /* C3 */
     s->cur_proj = s->cur_trk = -1;
     snprintf(s->port_name, sizeof s->port_name, "Auto");

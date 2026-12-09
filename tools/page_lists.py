@@ -349,6 +349,8 @@ patch('''            elif kind == "list":
                         if lbtn:
                             fill = shade((fills[slot] if slot < len(fills) and fills[slot] else None) or w.get("fill") or BTN_BG or ACCENT,
                                          1.25 if border else 1.0)
+                            if border and w.get("lit"):   # lit=RRGGBB: its own colour while the value is 1 (thinkin DMX's piano keys)
+                                fill = w.get("lit")
                             script += ["clear|" + under(), "tile|%d|%d|%d|%d|%s|%s|2" % (x, y, tw, th, fill, shade(fill, 0.7))]
                             if slot < len(icons) and icons[slot]:   # an icon drawn on the button (no font glyphs needed)
                                 script.append("image|%s|%d|%d|%d|%d|contain" % (os.path.abspath(os.path.join(base_dir, icons[slot])),

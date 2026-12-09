@@ -185,6 +185,32 @@ int main(int argc, char **argv) {
     fx->setParameter(fx, param("Fade"), 0.0f);
     fx->setParameter(fx, param("Length"), 0.5f);   /* (kept for the chunk check) */
     for (int k = 0; k < 130; k++) { disp("Key", t); if (!strncmp(t, "D4 (62)", 7)) break; press("Key >"); }
+    /* the KEYS page: the piano (C3..B4 by default) */
+    for (int k = 0; k < 130; k++) { disp("Look", t); if (!strncmp(t, "C4 (60)", 7)) break; press("Look >"); }
+    disp("Octave", t); CHECK(!strcmp(t, "C3 (48) to B4 (71)"), "piano range: %s", t);
+    disp("pw_8", t); CHECK(!strcmp(t, "C4"), "white key 8 is C4: %s", t);
+    CHECK(fx->getParameter(fx, param("pw_8")) > 0.5f, "C4 lit (the look's own key)");
+    CHECK(fx->getParameter(fx, param("pw_11")) < 0.5f, "F4 not lit");
+    CHECK(fx->getParameter(fx, param("pc_2")) > 0.5f, "D#4 lit (linked by Same As before)");
+    fx->setParameter(fx, param("pw_10"), 1);   /* E4 joins */
+    CHECK(fx->getParameter(fx, param("pw_10")) > 0.5f, "E4 lit after a tap");
+    note(1, 64, 127); wait_frames();
+    CHECK(last_packet(0, ch) && ch[0] == 255 && ch[2] == 40, "E4 plays Red wash: %d %d", ch[0], ch[2]);
+    note(0, 64, 0);
+    fx->setParameter(fx, param("Add by Playing"), 1);
+    note(1, 70, 100); note(0, 70, 0); note(1, 72, 100); note(0, 72, 0);
+    disp("Keys Info", t); CHECK(strstr(t, "C4") && strstr(t, "D#4") && strstr(t, "E4") && strstr(t, "A#4") && strstr(t, "C5"), "keys on the look: %s", t);
+    fx->setParameter(fx, param("Add by Playing"), 0);
+    fx->setParameter(fx, param("pw_10"), 0);   /* E4 leaves */
+    usleep(1500000);   /* (the look's 1.22 s Length from the notes played) */
+    note(1, 64, 127); wait_frames();
+    CHECK(last_packet(0, ch) && ch[0] == 0, "E4 back on its own (empty) look: %d", ch[0]);
+    note(0, 64, 0);
+    press("Octave >");
+    disp("Octave", t); CHECK(!strcmp(t, "C4 (60) to B5 (83)"), "octave up: %s", t);
+    CHECK(fx->getParameter(fx, param("pw_1")) > 0.5f && fx->getParameter(fx, param("pw_8")) > 0.5f, "C4 and C5 lit after the octave move");
+    press("Octave <");
+    for (int k = 0; k < 130; k++) { disp("Key", t); if (!strncmp(t, "D4 (62)", 7)) break; press("Key >"); }
     /* the chunk */
     void *data = NULL;
     const int len = (int)fx->dispatcher(fx, effGetChunk, 0, 0, &data, 0);
