@@ -378,4 +378,26 @@ static void dmx_io(DmxOut *o, const char *who, const char *want, int box, const 
         dmx_log(o, "%s: %s; notes received %u; out 1-8: %d %d %d %d %d %d %d %d", who, st, nnotes, sent[0], sent[1], sent[2], sent[3], sent[4], sent[5], sent[6], sent[7]);
     }
 }
+
+/* ---- Hue Cycle (both plugins): the colours turn round the wheel by themselves, one turn per so many bars, locked to
+ * the sequence's beat while it plays (free at its tempo when stopped) ---------------------------------------------- */
+typedef struct { double samplePos, sampleRate, nanoSeconds, ppqPos, tempo, barStartPos, cycleStartPos, cycleEndPos;
+                 int32_t timeSigNumerator, timeSigDenominator, smpteOffset, smpteFrameRate, samplesToNextClock, flags; } VstTimeInfo;
+enum { audioMasterGetTime = 7, kVstTransportPlaying = 1 << 1, kVstPpqPosValid = 1 << 9, kVstTempoValid = 1 << 10 };
+static const char *const CYCLES[] = {"Off", "1/4 Bar", "1/2 Bar", "1 Bar", "2 Bars", "4 Bars", "8 Bars", "16 Bars", "32 Bars"};
+static const float CYCLE_BARS[] = {0, 0.25f, 0.5f, 1, 2, 4, 8, 16, 32};
+static void cycle_run(audioMasterCallback m, AEffect *e, int n, float fs, int opt, volatile float *phase) {
+    if (opt <= 0 || opt > 8) { *phase = 0; return; }
+    const VstTimeInfo *ti = m ? (const VstTimeInfo *)m(e, audioMasterGetTime, 0, kVstPpqPosValid | kVstTempoValid, NULL, 0) : NULL;
+    const double beats = CYCLE_BARS[opt] * 4;
+    if (ti && (ti->flags & kVstTransportPlaying) && (ti->flags & kVstPpqPosValid)) {
+        double p = fmod(ti->ppqPos / beats, 1.0);
+        if (p < 0) p += 1;
+        *phase = (float)p;
+        return;
+    }
+    const double tempo = ti && (ti->flags & kVstTempoValid) && ti->tempo > 1 ? ti->tempo : 120;
+    const double p = *phase + n * tempo / 60.0 / (fs > 1000 ? fs : 44100) / beats;
+    *phase = (float)(p - floor(p));
+}
 #endif

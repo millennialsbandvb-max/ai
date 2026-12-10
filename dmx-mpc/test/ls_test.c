@@ -256,6 +256,14 @@ int main(int argc, char **argv) {
     disp("Part", t); CHECK(strstr(t, "Bass") != NULL, "part 2: %s", t);
     set_opt(fx, "Part Is", 5, 6);
     disp("File Info", t); CHECK(strstr(t, "0 bass") != NULL, "bass off: %s", t);
+    /* Hue Cycle, 1 bar a turn: at beat 2 (a quarter of the bar) red has turned 90 degrees */
+    set_opt(fx, "Hue Cycle", 3, 9);
+    ti.ppqPos = 1.0; ti.flags |= 2; block(NULL); ti.flags &= ~2;
+    disp("Hue Cycle", t); CHECK(!strcmp(t, "1 Bar"), "hue cycle: %s", t);
+    press("Test Lights"); usleep(200000);
+    CHECK(last_packet(ch) && ch[4] > 100 && ch[4] < 160 && ch[5] > 240 && ch[6] < 15, "beat 2: red turned a quarter (%d %d %d)", ch[4], ch[5], ch[6]);
+    set_opt(fx, "Hue Cycle", 0, 9);
+    usleep(4200000);   /* (the test colours end) */
 
     /* the chunk */
     void *data = NULL;

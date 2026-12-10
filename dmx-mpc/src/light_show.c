@@ -35,7 +35,7 @@ enum {
     kStatus, kShow, kShowPrev, kShowNext, kShowInfo, kSource, kRole, kSens, kHeard,
     kBright, kBg, kSpeed, kHue, kShared, kTest, kBlack,
     kFile, kFilePrev, kFileNext, kFileInfo, kTrk, kTrkPrev, kTrkNext, kTrkRole, kLoop, kHelp1, kHelp2, kHelp3,
-    kLights, kLayout, kStart, kPort, kPortPrev, kPortNext, kBox, kSent1, kSent2, kNumParams
+    kLights, kLayout, kStart, kPort, kPortPrev, kPortNext, kBox, kSent1, kSent2, kCycle, kNumParams
 };
 #define RO(k, n) PRESET(k, n)
 static const ParamDef P[kNumParams] = {
@@ -56,6 +56,7 @@ static const ParamDef P[kNumParams] = {
     [kLights] = INTP("lights", "Lights", 1, MAXL, 4, ""), [kLayout] = OPT("layout", "Light Layout", LAYOUTS, 0),
     [kStart] = INTP("start", "Start Channel", 1, 509, 1, ""),
     [kPort] = PRESET("port", "Port"), [kPortPrev] = BUTTON("port_prev", "Port <"), [kPortNext] = BUTTON("port_next", "Port >"),
+    [kCycle] = OPT("cycle", "Hue Cycle", CYCLES, 0),
     [kBox] = OPT("box", "Box", BOXES, 0), [kSent1] = RO("sent1", "Out 1-8"), [kSent2] = RO("sent2", "Out 9-16"),
 };
 static int is_text(int i) {
@@ -320,6 +321,7 @@ typedef struct {
     float chroma[12], bgturn;
     double test_at;
     unsigned char layer[NCH];
+    volatile float cphase;                          /* Hue Cycle: where it is round the wheel */
 } Plugin;
 
 static double now_s(void) { return dmx_now(); }
@@ -630,9 +632,6 @@ static void file_fire(Plugin *s, double b0, double b1) {
         push(s, on ? EV_ON : EV_OFF, role, e->d1, role == R_LIGHTS ? (ch == 14 ? 1 : 0) << 7 | e->d2 : e->d2);
     }
 }
-typedef struct { double samplePos, sampleRate, nanoSeconds, ppqPos, tempo, barStartPos, cycleStartPos, cycleEndPos;
-                 int32_t timeSigNumerator, timeSigDenominator, smpteOffset, smpteFrameRate, samplesToNextClock, flags; } VstTimeInfo;
-enum { audioMasterGetTime = 7, kVstTransportPlaying = 1 << 1, kVstPpqPosValid = 1 << 9, kVstTempoValid = 1 << 10 };
 static void file_play(Plugin *s, AEffect *e, int n) {
     if (!s->file_ok || !s->master) return;
     const VstTimeInfo *ti = (const VstTimeInfo *)s->master(e, audioMasterGetTime, 0, kVstPpqPosValid | kVstTempoValid, NULL, 0);
@@ -789,7 +788,7 @@ static void lights_frame(Plugin *s, double t, float dt) {   /* (mu held) */
     }
     /* the frame */
     memset(s->layer, 0, NCH);
-    const float bright = s->norm[kBright], turn = pv(&P[kHue], s->norm[kHue]) / 360.0f;
+    const float bright = s->norm[kBright], turn0 = pv(&P[kHue], s->norm[kHue]) / 360.0f + (option_of(s->norm[kCycle], 9) ? s->cphase : 0), turn = turn0 - floorf(turn0);
     const int blackout = s->norm[kBlack] > 0.5f || black, test = t - s->test_at < 4;
     for (int l = 0; l < n; l++) {
         const float k_fl = expf(-3 * dt / (fmaxf(0.04f, s->ldecay[l] > 0 ? s->ldecay[l] : 0.25f) * speed));
@@ -927,6 +926,7 @@ static void process(AEffect *e, float **in, float **out, int32_t n) {
             else if (s->repaint[i] == 1 || s->automate[i]) { s->repaint[i] = s->automate[i] = 0; s->master(e, audioMasterAutomate, i, 0, NULL, s->norm[i]); s->update_display = 1; }
         if (s->update_display) { s->update_display = 0; s->master(e, audioMasterUpdateDisplay, 0, 0, NULL, 0); }
     }
+    cycle_run(s->master, e, n, s->fs, option_of(s->norm[kCycle], 9), &s->cphase);
     const int src = option_of(s->norm[kSource], 3);
     if (in && in[0] && (src == 0 || src == 2)) listen(s, in[0], in[1], n);
     if (src >= 1) file_play(s, e, n);

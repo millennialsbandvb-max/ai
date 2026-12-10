@@ -26,6 +26,10 @@
 
 #include "vocal_core.h"
 #include "dmx_out.h"
+
+/* our MPC add-on's MIDI port ("Pitch to MIDI", mpc-remote/preload/p2m.c): the Hue CC Knob sends CC 1 out of it, so a
+ * track whose MIDI input is that port records the hue moves as MIDI (absent: the knob just sets the Hue) */
+extern int mpc_p2m_send(const unsigned char *m, int len) __attribute__((weak, visibility("default")));
 #include "../../t3k-mpc/src/t3k_json.h"
 
 #define NKEYS 128
@@ -39,7 +43,7 @@ enum {
     kStatus, kKey, kKeyPrev, kKeyNext, kLearn, kShow, kStore, kAdd, kClear, kInfo1, kInfo2,
     kPage, kPagePrev, kPageNext, kRelease, kFad0, kFc0 = kFad0 + NFAD, kFv0 = kFc0 + NFAD,
     kPort = kFv0 + NFAD, kPortPrev, kPortNext, kBox, kSent1, kSent2,
-    kProj, kProjPrev, kProjNext, kTrack, kTrackPrev, kTrackNext, kImport, kIStat, kLink, kLinkPrev, kLinkNext, kLen, kFade, kLook, kLookPrev, kLookNext, kOct, kOctPrev, kOctNext, kAddPlay, kPInfo, kSave, kHue, kHueLights, kHueLayout, kPiano0, kNumParams = kPiano0 + 24
+    kProj, kProjPrev, kProjNext, kTrack, kTrackPrev, kTrackNext, kImport, kIStat, kLink, kLinkPrev, kLinkNext, kLen, kFade, kLook, kLookPrev, kLookNext, kOct, kOctPrev, kOctNext, kAddPlay, kPInfo, kSave, kHue, kHueLights, kHueLayout, kPiano0, kCycle = kPiano0 + 24, kHueRec, kRecHelp, kNumParams
 };
 #define RO(k, n) PRESET(k, n)   /* a read-only text (the page's readouts) */
 static ParamDef P[kNumParams] = {
@@ -56,7 +60,8 @@ static ParamDef P[kNumParams] = {
     [kTrack] = PRESET("track", "DMX Track"), [kTrackPrev] = BUTTON("track_prev", "DMX Track <"),
     [kTrackNext] = BUTTON("track_next", "DMX Track >"), [kImport] = BUTTON("import", "Load Looks"), [kSave] = BUTTON("save", "Save to Drive"),
     [kHue] = LIN("hue", "Hue", 0, 360, 0, ""), [kHueLights] = INTP("hue_lights", "Hue Lights", 1, 128, 4, ""),
-    [kHueLayout] = OPT("hue_layout", "Light Layout", LAYOUTS, 0), [kIStat] = RO("istat", "Import"),
+    [kHueLayout] = OPT("hue_layout", "Light Layout", LAYOUTS, 0), [kCycle] = OPT("cycle", "Hue Cycle", CYCLES, 0),
+    [kHueRec] = INTP("hue_rec", "Hue CC Knob", 0, 127, 0, ""), [kRecHelp] = RO("hue_rec_help", "Hue CC Help"), [kIStat] = RO("istat", "Import"),
     [kLink] = PRESET("link", "Same As"), [kLinkPrev] = BUTTON("link_prev", "Same As <"), [kLinkNext] = BUTTON("link_next", "Same As >"),
     [kLen] = LIN("len", "Length", 0, 1, 0, ""), [kFade] = LIN("fade", "Fade", 0, 1, 0, ""),
     [kLook] = PRESET("look", "Look"), [kLookPrev] = BUTTON("look_prev", "Look <"), [kLookNext] = BUTTON("look_next", "Look >"),
@@ -92,7 +97,7 @@ static void fill_params(void) {   /* the faders, their channel numbers and value
     }
 }
 static int is_text(int i) {
-    return i == kStatus || i == kInfo1 || i == kInfo2 || i == kSent1 || i == kSent2 || i == kIStat || i == kPInfo || (i >= kFc0 && i < kPort);
+    return i == kRecHelp || i == kStatus || i == kInfo1 || i == kInfo2 || i == kSent1 || i == kSent2 || i == kIStat || i == kPInfo || (i >= kFc0 && i < kPort);
 }
 
 /* a look; len: how long it stays on after its note (0 = while the note is held), fade: how long it then takes to go dark */
@@ -122,6 +127,9 @@ typedef struct {
     int link[NKEYS];
     int oct;                                   /* the KEYS page's piano starts at note oct * 12 */                           /* "Same As": the key whose look this key plays (-1: its own) */
     int key, page;
+    float fs;
+    volatile float cphase;        /* Hue Cycle: where it is round the wheel */
+    int cc_sent;                  /* the Hue CC Knob's last CC 1 value */
     DmxOut o;                     /* the box (dmx_out.h: ports, log, the bus shared with our other DMX plugins) */
     volatile unsigned nnotes;     /* notes received (the log) */
     char status[200], sent[2][96], istat[200];
@@ -237,7 +245,7 @@ static void render(Plugin *s, unsigned char *out) {   /* (mu held) */
 static void hue_turn(Plugin *s, unsigned char *frame) {   /* (mu held) */
     {   /* Hue: every colour light's red / green / blue turned round the colour wheel (white and brightness kept);
          * lights in groups of 4 (RGBW) or 3 (RGB) channels from channel 1, the first Hue Lights of them */
-        const float hue = pv(&P[kHue], s->norm[kHue]) / 360.0f;
+        const float h0 = pv(&P[kHue], s->norm[kHue]) / 360.0f + (option_of(s->norm[kCycle], 9) ? s->cphase : 0), hue = h0 - floorf(h0);   /* (+ the Hue Cycle) */
         const int stride = option_of(s->norm[kHueLayout], 2) ? 3 : 4, nl = (int)pv(&P[kHueLights], s->norm[kHueLights]);
         for (int l = 0; hue > 0.0005f && hue < 0.9995f && l < nl && l * stride + 2 < NCH; l++) {
             unsigned char *c = frame + l * stride;
@@ -510,6 +518,7 @@ static void process(AEffect *e, float **in, float **out, int32_t n) {
             }
         if (s->update_display) { s->update_display = 0; s->master(e, audioMasterUpdateDisplay, 0, 0, NULL, 0); }
     }
+    cycle_run(s->master, e, n, s->fs, option_of(s->norm[kCycle], 9), &s->cphase);
     for (int c = 0; c < 2; c++) if (out && out[c]) memset(out[c], 0, (size_t)n * sizeof(float));   /* (no sound) */
 }
 
@@ -577,6 +586,15 @@ static void setParameter(AEffect *e, int32_t i, float v) {
     case kClear:   /* a linked key: back to its own look; else its look emptied */
         if (v > 0.5f) { if (s->link[s->key] >= 0) set_link(s, -1); else { Look *g = &s->looks[s->key]; g->n = 0; g->name[0] = 0; g->len = g->fade = 0; key_controls(s); look_text(s); } }
         s->norm[i] = 0; break;
+    case kHueRec: {   /* the Hue CC Knob: sets the Hue and sends CC 1 (for MPC to record) */
+        const int cc = (int)lrintf(v * 127);
+        s->norm[i] = (float)cc / 127.0f;
+        s->norm[kHue] = s->norm[i]; s->automate[kHue] = 1;
+        if (cc != s->cc_sent && mpc_p2m_send) { const unsigned char m[3] = {0xB0, 1, (unsigned char)cc}; mpc_p2m_send(m, 3); }
+        s->cc_sent = cc;
+        s->update_display = 1;
+        break;
+    }
     case kAddPlay: s->norm[i] = v > 0.5f ? 1.0f : 0.0f; s->update_display = 1; break;
     case kLen: s->norm[i] = v; s->looks[resolve(s, s->key)].len = len_secs(v); s->update_display = 1; break;
     case kFade: s->norm[i] = v; s->looks[resolve(s, s->key)].fade = fade_secs(v); s->update_display = 1; break;
@@ -615,6 +633,8 @@ static void display(Plugin *s, int i, char *t, int max) {
                  snprintf(t, (size_t)max, "%s to %s", a1, b1); break; }
     case kAddPlay: snprintf(t, (size_t)max, "%s", s->norm[i] > 0.5f ? "On: play notes to add" : "Off"); break;
     case kHue: { const float h = pv(&P[kHue], s->norm[kHue]); if (h < 0.5f || h > 359.5f) snprintf(t, (size_t)max, "Off"); else snprintf(t, (size_t)max, "%.0f deg", h); break; }
+    case kRecHelp: snprintf(t, (size_t)max, "To record: track MIDI input = Pitch to MIDI, Overdub, turn HUE CC KNOB"); break;
+    case kHueRec: snprintf(t, (size_t)max, "%.0f deg%s", s->norm[i] * 360, mpc_p2m_send ? " (CC 1 out)" : " (no MIDI port)"); break;
     case kHueLights: snprintf(t, (size_t)max, "%d lights (ch 1-%d)", (int)pv(&P[i], s->norm[i]), (int)pv(&P[i], s->norm[i]) * (option_of(s->norm[kHueLayout], 2) ? 3 : 4)); break;
     case kPInfo: {   /* every key on the selected look */
         const int target = resolve(s, s->key);
@@ -667,8 +687,8 @@ static int get_chunk(Plugin *s, void **out) {
     free(chunk_buf);
     chunk_buf = malloc(cap);
     if (!chunk_buf) { pthread_mutex_unlock(&s->mu); return 0; }
-    size_t n = (size_t)snprintf(chunk_buf, cap, "TDMX1\nport %s\nbox2 %d\nkey %d\npage %d\noct %d\nhue %.4f %.4f %.4f\n", s->o.port_name, option_of(s->norm[kBox], 3), s->key, s->page, s->oct,
-                                s->norm[kHue], s->norm[kHueLights], s->norm[kHueLayout]);
+    size_t n = (size_t)snprintf(chunk_buf, cap, "TDMX1\nport %s\nbox2 %d\nkey %d\npage %d\noct %d\nhue %.4f %.4f %.4f %.4f\n", s->o.port_name, option_of(s->norm[kBox], 3), s->key, s->page, s->oct,
+                                s->norm[kHue], s->norm[kHueLights], s->norm[kHueLayout], s->norm[kCycle]);
     for (int k = 0; k < NKEYS; k++) {
         const Look *g = &s->looks[k];
         if (!g->n && !g->name[0] && g->len <= 0 && g->fade <= 0) continue;
@@ -701,8 +721,8 @@ static void set_chunk(Plugin *s, const char *p, int len) {
         else if (sscanf(line, "page %d", &a) == 1 && a >= 0 && a < NPAGES) s->page = a;
         else if (sscanf(line, "oct %d", &a) == 1 && a >= 0 && a < NOCT) s->oct = a;
         else if (!strncmp(line, "hue ", 4)) {
-            float h, l, y;
-            if (sscanf(line + 4, "%f %f %f", &h, &l, &y) == 3) { s->norm[kHue] = clampf(h, 0, 1); s->norm[kHueLights] = clampf(l, 0, 1); s->norm[kHueLayout] = clampf(y, 0, 1);
+            float h, l, y, c = 0;
+            if (sscanf(line + 4, "%f %f %f %f", &h, &l, &y, &c) >= 3) { s->norm[kCycle] = clampf(c, 0, 1); s->automate[kCycle] = 1; s->norm[kHue] = clampf(h, 0, 1); s->norm[kHueLights] = clampf(l, 0, 1); s->norm[kHueLayout] = clampf(y, 0, 1);
                                                                    s->automate[kHue] = s->automate[kHueLights] = s->automate[kHueLayout] = 1; }
         }
         else if (sscanf(line, "l %d %d", &a, &b) == 2 && a >= 0 && a < NKEYS && b >= 0 && b < NKEYS && a != b) s->link[a] = b;
@@ -755,12 +775,15 @@ static void midi(Plugin *s, const unsigned char *m) {
             pthread_mutex_unlock(&s->mu);
         }
     } else if (st == 0x80 || st == 0x90) { s->held[d1] = 0; if (s->alive[d1] && s->toff[d1] == 0) s->toff[d1] = now_s(); }
+    else if (st == 0xb0 && d1 == 1) {   /* the mod wheel (CC 1) = Hue: recordable as MIDI (the Hue CC Knob follows, sends nothing) */
+        s->norm[kHue] = (float)d2 / 127.0f; s->automate[kHue] = 1;
+        s->norm[kHueRec] = (float)d2 / 127.0f; s->automate[kHueRec] = 1; s->cc_sent = d2;
+    }   /* the mod wheel (CC 1) = Hue: recordable as MIDI */
     else if (st == 0xb0 && (d1 == 120 || d1 == 123)) for (int k = 0; k < NKEYS; k++) { s->held[k] = 0; s->alive[k] = 0; s->hit[k] = 0; }   /* all notes off */
 }
 
 static intptr_t dispatcher(AEffect *e, int32_t op, int32_t idx, intptr_t val, void *p, float opt) {
     Plugin *s = (Plugin *)e->object;
-    (void)opt;
     switch (op) {
     case effOpen: return 1;
     case effClose:
@@ -778,7 +801,8 @@ static intptr_t dispatcher(AEffect *e, int32_t op, int32_t idx, intptr_t val, vo
     case effGetVendorString: copy_str(p, VC_VENDOR, 32); return 1;
     case effGetVendorVersion: return 1000;
     case effGetVstVersion: return 2400;
-    case effSetSampleRate: case effSetBlockSize: return 1;
+    case effSetSampleRate: if (opt > 1000) s->fs = opt; return 1;
+    case effSetBlockSize: return 1;
     case effMainsChanged: if (!val) for (int k = 0; k < NKEYS; k++) s->held[k] = 0; return 1;
     case effGetChunk: return p ? get_chunk(s, (void **)p) : 0;
     case effSetChunk: set_chunk(s, (const char *)p, (int)val); return 1;
@@ -838,6 +862,8 @@ static AEffect *make(audioMasterCallback master) {
     Plugin *s = calloc(1, sizeof *s);
     if (!s) return NULL;
     s->master = master;
+    s->fs = 44100;
+    s->cc_sent = -1;
     pthread_mutex_init(&s->mu, NULL);
     for (int i = 0; i < kNumParams; i++) s->norm[i] = pn(&P[i], P[i].def);
     for (int c = 0; c < NCH; c++) s->live[c] = -1;

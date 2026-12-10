@@ -20,7 +20,7 @@ case "$MODE" in
 host)
   gcc -O2 -Wall -Wextra -fPIC -shared -fvisibility=hidden -I"$REPO/vocal-mpc/src" -I"$REPO/nam-mpc/src" -Wno-unused-function -Wno-format-truncation "$HERE/src/thinkin_dmx.c" -lm -lpthread \
     -Wl,--version-script="$REPO/nam-mpc/src/exports.map" -o "$B/thinkin-DMX-host.so"
-  gcc -O2 -Wall -Wextra "$HERE/test/dmx_test.c" -ldl -lm -lpthread -o "$B/dmx-test-host"
+  gcc -O2 -Wall -Wextra -rdynamic "$HERE/test/dmx_test.c" -ldl -lm -lpthread -o "$B/dmx-test-host"
   gcc -O2 -Wall -Wextra -fPIC -shared -fvisibility=hidden "${CF[@]}" "$HERE/src/light_show.c" -lm -lpthread \
     -Wl,--version-script="$REPO/nam-mpc/src/exports.map" -o "$B/Light-Show-host.so"
   gcc -O2 -Wall -Wextra "$HERE/test/ls_test.c" -ldl -lm -lpthread -o "$B/ls-test-host"
@@ -29,7 +29,7 @@ arm)
   arm-linux-gnueabihf-gcc -O2 -Wall -Wextra "${ARMF[@]}" -fPIC -shared -fvisibility=hidden -I"$REPO/vocal-mpc/src" -I"$REPO/nam-mpc/src" -Wno-unused-function -Wno-format-truncation \
     "$HERE/src/thinkin_dmx.c" -lm -lpthread -Wl,--no-undefined -Wl,--version-script="$REPO/nam-mpc/src/exports.map" -o "$B/thinkin-DMX.so"
   arm-linux-gnueabihf-strip "$B/thinkin-DMX.so"
-  arm-linux-gnueabihf-gcc -O2 "${ARMF[@]}" "$HERE/test/dmx_test.c" -ldl -lm -lpthread -o "$B/dmx-test-arm"
+  arm-linux-gnueabihf-gcc -O2 -rdynamic "${ARMF[@]}" "$HERE/test/dmx_test.c" -ldl -lm -lpthread -o "$B/dmx-test-arm"
   arm-linux-gnueabihf-gcc -O2 -Wall -Wextra "${ARMF[@]}" -fPIC -shared -fvisibility=hidden "${CF[@]}" \
     "$HERE/src/light_show.c" -lm -lpthread -Wl,--no-undefined -Wl,--version-script="$REPO/nam-mpc/src/exports.map" -o "$B/Light-Show.so"
   arm-linux-gnueabihf-strip "$B/Light-Show.so"

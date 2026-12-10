@@ -17,6 +17,9 @@ typedef struct { int32_t type, byteSize, deltaFrames, flags, noteLength, noteOff
 typedef struct { int32_t numEvents; intptr_t reserved; VstMidiEvent *events[2]; } VstEvents;
 
 static int failures;
+/* stands in for our MPC add-on's MIDI port (found by the plugin as a weak symbol: build with -rdynamic) */
+static unsigned char sent_cc[3];
+__attribute__((visibility("default"))) int mpc_p2m_send(const unsigned char *m, int len) { if (len >= 3) memcpy(sent_cc, m, 3); return 1; }
 #define CHECK(c, ...) do { if (!(c)) { printf("  FAIL  "); printf(__VA_ARGS__); printf("\n"); failures++; } else { printf("  ok    "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 static intptr_t host(AEffect *e, int32_t op, int32_t i, intptr_t v, void *p, float o) { (void)e; (void)i; (void)v; (void)p; (void)o; return op == 1 ? 2400 : 0; }
 static AEffect *fx;
@@ -235,6 +238,25 @@ int main(int argc, char **argv) {
     CHECK(last_packet(0, ch) && ch[0] < 60 && ch[1] > 240 && ch[2] < 10 && ch[3] == 0, "hue 120: red -> green (%d %d %d, W %d)", ch[0], ch[1], ch[2], ch[3]);
     note(0, 60, 0);
     fx->setParameter(fx, param("Hue"), 0);
+    /* the mod wheel (CC 1) sets the Hue: 43 of 127 = 122 degrees, red -> green */
+    { VstMidiEvent ev = {1, sizeof ev, 0, 0, 0, 0, {0xB0, 1, 43, 0}, 0, 0, 0, 0}; VstEvents evs = {1, 0, {&ev, NULL}}; fx->dispatcher(fx, 25, 0, 0, &evs, 0); }
+    note(1, 60, 127); usleep(500000);
+    CHECK(last_packet(0, ch) && ch[0] < 60 && ch[1] > 240, "mod wheel = hue: %d %d", ch[0], ch[1]);
+    note(0, 60, 0);
+    fx->setParameter(fx, param("Hue"), 0);
+    /* the Hue CC Knob sets the Hue and sends CC 1 out of the MIDI port */
+    fx->setParameter(fx, param("Hue CC Knob"), 50.0f / 127);
+    disp("Hue CC Knob", t); CHECK(strstr(t, "142 deg (CC 1 out)") != NULL, "hue cc knob: %s", t);
+    disp("Hue", t); CHECK(strstr(t, "142") != NULL, "it moves the Hue: %s", t);
+    CHECK(sent_cc[0] == 0xB0 && sent_cc[1] == 1 && sent_cc[2] == 50, "CC 1 = 50 sent out of the MIDI port (%02x %d %d)", sent_cc[0], sent_cc[1], sent_cc[2]);
+    fx->setParameter(fx, param("Hue"), 0);
+    /* Hue Cycle (stopped: free at 120 bpm, a turn per 1/4 bar = 0.5 s): the colour keeps changing */
+    fx->setParameter(fx, param("Hue Cycle"), 1.0f / 8);
+    note(1, 60, 127);
+    { int seen_g = 0, seen_b = 0; for (int k = 0; k < 40; k++) { for (int j = 0; j < 30; j++) run(); usleep(20000); if (last_packet(0, ch)) { if (ch[1] > 200) seen_g = 1; if (ch[2] > 200) seen_b = 1; } }
+      CHECK(seen_g && seen_b, "hue cycle turns the colour (green %d, blue %d)", seen_g, seen_b); }
+    note(0, 60, 0);
+    fx->setParameter(fx, param("Hue Cycle"), 0);
     note(1, 60, 127); usleep(500000);
     CHECK(last_packet(0, ch) && ch[0] == 255 && ch[2] == 40, "hue off: back to red (%d %d)", ch[0], ch[2]);
     note(0, 60, 0);
