@@ -21,7 +21,10 @@ static int failures;
 static unsigned char sent_cc[3];
 __attribute__((visibility("default"))) int mpc_p2m_send(const unsigned char *m, int len) { if (len >= 3) memcpy(sent_cc, m, 3); return 1; }
 #define CHECK(c, ...) do { if (!(c)) { printf("  FAIL  "); printf(__VA_ARGS__); printf("\n"); failures++; } else { printf("  ok    "); printf(__VA_ARGS__); printf("\n"); } } while (0)
-static intptr_t host(AEffect *e, int32_t op, int32_t i, intptr_t v, void *p, float o) { (void)e; (void)i; (void)v; (void)p; (void)o; return op == 1 ? 2400 : 0; }
+typedef struct { double samplePos, sampleRate, nanoSeconds, ppqPos, tempo, barStartPos, cycleStartPos, cycleEndPos;
+                 int32_t timeSigNumerator, timeSigDenominator, smpteOffset, smpteFrameRate, samplesToNextClock, flags; } VstTimeInfo;
+static VstTimeInfo ti = {.sampleRate = 44100, .tempo = 120, .flags = (1 << 9) | (1 << 10)};   /* (stopped; flags | 2 = playing) */
+static intptr_t host(AEffect *e, int32_t op, int32_t i, intptr_t v, void *p, float o) { (void)e; (void)i; (void)v; (void)p; (void)o; return op == 7 ? (intptr_t)&ti : op == 1 ? 2400 : 0; }
 static AEffect *fx;
 static char port[512];
 static int param(const char *want) {
@@ -30,7 +33,8 @@ static int param(const char *want) {
     exit(1);
 }
 static void disp(const char *name, char *t) { char b[256] = {0}; fx->dispatcher(fx, effGetParamDisplay, param(name), 0, b, 0); snprintf(t, 128, "%s", b); }
-static void run(void) { static float c[64], d[64]; float *out[2] = {c, d}; fx->processReplacing(fx, NULL, out, 64); }
+static void run(void) { static float c[64], d[64]; float *out[2] = {c, d}; fx->processReplacing(fx, NULL, out, 64); if (ti.flags & 2) ti.ppqPos += 64 * ti.tempo / 60.0 / 44100; }
+static void play_to(double beat) { while (ti.ppqPos < beat) run(); }
 static void press(const char *name) { fx->setParameter(fx, param(name), 1); run(); fx->setParameter(fx, param(name), 0); }
 static void note(int on, int n, int vel) {
     VstMidiEvent ev = {1, sizeof ev, 0, 0, 0, 0, {(unsigned char)(on ? 0x90 : 0x80), (unsigned char)n, (unsigned char)vel, 0}, 0, 0, 0, 0};
@@ -215,6 +219,22 @@ int main(int argc, char **argv) {
     CHECK(fx->getParameter(fx, param("pw_1")) > 0.5f && fx->getParameter(fx, param("pw_8")) > 0.5f, "C4 and C5 lit after the octave move");
     press("Octave <");
     for (int k = 0; k < 130; k++) { disp("Key", t); if (!strncmp(t, "D4 (62)", 7)) break; press("Key >"); }
+    /* Record Hue: moves recorded against the beats, played back with the sequence */
+    fx->setParameter(fx, param("Hue"), 0);
+    fx->setParameter(fx, param("Record Hue"), 1);
+    ti.ppqPos = 0; ti.flags |= 2;
+    play_to(1.0); fx->setParameter(fx, param("Hue"), 90.0f / 360);
+    play_to(2.0); fx->setParameter(fx, param("Hue"), 180.0f / 360);
+    play_to(3.0);
+    ti.flags &= ~2; run();
+    fx->setParameter(fx, param("Record Hue"), 0);
+    disp("Hue Lane", t); CHECK(strstr(t, "Hue lane:") != NULL, "lane: %s", t);
+    fx->setParameter(fx, param("Hue"), 0);
+    ti.ppqPos = 0; ti.flags |= 2;
+    play_to(0.5); disp("Hue", t); CHECK(!strcmp(t, "Off"), "beat 1: hue %s", t);
+    play_to(1.5); disp("Hue", t); CHECK(!strcmp(t, "90 deg"), "beat 2: hue %s", t);
+    play_to(2.5); disp("Hue", t); CHECK(!strcmp(t, "180 deg"), "beat 3: hue %s", t);
+    ti.flags &= ~2; run();
     /* the chunk */
     void *data = NULL;
     const int len = (int)fx->dispatcher(fx, effGetChunk, 0, 0, &data, 0);
@@ -228,6 +248,11 @@ int main(int argc, char **argv) {
     for (int k = 0; k < 130; k++) { disp("Key", t); if (!strncmp(t, "D#4 (63)", 8)) break; press("Key >"); }
     disp("Same As", t); CHECK(!strcmp(t, "Same as C4 (60)"), "restored link: %s", t);
     disp("Length", t); CHECK(!strcmp(t, "1.22 s"), "restored length: %s", t);
+    disp("Hue Lane", t); CHECK(strstr(t, "Hue lane:") != NULL, "restored lane: %s", t);
+    fx->setParameter(fx, param("Hue"), 0);
+    ti.ppqPos = 1.2; ti.flags |= 2; run(); run(); disp("Hue", t); CHECK(!strcmp(t, "90 deg"), "restored lane plays: hue %s", t);
+    ti.flags &= ~2; run();
+    fx->setParameter(fx, param("Play Hue"), 0); fx->setParameter(fx, param("Hue"), 0);
     for (int k = 0; k < 130; k++) { disp("Key", t); if (!strncmp(t, "D4 (62)", 7)) break; press("Key >"); }
     disp("Port", t); CHECK(!strncmp(t, port, 72), "restored port");
     press("Key <");

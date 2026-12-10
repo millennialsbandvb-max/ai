@@ -43,7 +43,7 @@ enum {
     kStatus, kKey, kKeyPrev, kKeyNext, kLearn, kShow, kStore, kAdd, kClear, kInfo1, kInfo2,
     kPage, kPagePrev, kPageNext, kRelease, kFad0, kFc0 = kFad0 + NFAD, kFv0 = kFc0 + NFAD,
     kPort = kFv0 + NFAD, kPortPrev, kPortNext, kBox, kSent1, kSent2,
-    kProj, kProjPrev, kProjNext, kTrack, kTrackPrev, kTrackNext, kImport, kIStat, kLink, kLinkPrev, kLinkNext, kLen, kFade, kLook, kLookPrev, kLookNext, kOct, kOctPrev, kOctNext, kAddPlay, kPInfo, kSave, kHue, kHueLights, kHueLayout, kPiano0, kCycle = kPiano0 + 24, kHueRec, kRecHelp, kNumParams
+    kProj, kProjPrev, kProjNext, kTrack, kTrackPrev, kTrackNext, kImport, kIStat, kLink, kLinkPrev, kLinkNext, kLen, kFade, kLook, kLookPrev, kLookNext, kOct, kOctPrev, kOctNext, kAddPlay, kPInfo, kSave, kHue, kHueLights, kHueLayout, kPiano0, kCycle = kPiano0 + 24, kHueRec, kRecHelp, kLaneRec, kLanePlay, kLaneClear, kLaneInfo, kNumParams
 };
 #define RO(k, n) PRESET(k, n)   /* a read-only text (the page's readouts) */
 static ParamDef P[kNumParams] = {
@@ -61,7 +61,9 @@ static ParamDef P[kNumParams] = {
     [kTrackNext] = BUTTON("track_next", "DMX Track >"), [kImport] = BUTTON("import", "Load Looks"), [kSave] = BUTTON("save", "Save to Drive"),
     [kHue] = LIN("hue", "Hue", 0, 360, 0, ""), [kHueLights] = INTP("hue_lights", "Hue Lights", 1, 128, 4, ""),
     [kHueLayout] = OPT("hue_layout", "Light Layout", LAYOUTS, 0), [kCycle] = OPT("cycle", "Hue Cycle", CYCLES, 0),
-    [kHueRec] = INTP("hue_rec", "Hue CC Knob", 0, 127, 0, ""), [kRecHelp] = RO("hue_rec_help", "Hue CC Help"), [kIStat] = RO("istat", "Import"),
+    [kHueRec] = INTP("hue_rec", "Hue CC Knob", 0, 127, 0, ""), [kRecHelp] = RO("hue_rec_help", "Hue CC Help"),
+    [kLaneRec] = TOGGLE("lane_rec", "Record Hue", 0), [kLanePlay] = TOGGLE("lane_play", "Play Hue", 1),
+    [kLaneClear] = BUTTON("lane_clear", "Clear Hue"), [kLaneInfo] = RO("lane_info", "Hue Lane"), [kIStat] = RO("istat", "Import"),
     [kLink] = PRESET("link", "Same As"), [kLinkPrev] = BUTTON("link_prev", "Same As <"), [kLinkNext] = BUTTON("link_next", "Same As >"),
     [kLen] = LIN("len", "Length", 0, 1, 0, ""), [kFade] = LIN("fade", "Fade", 0, 1, 0, ""),
     [kLook] = PRESET("look", "Look"), [kLookPrev] = BUTTON("look_prev", "Look <"), [kLookNext] = BUTTON("look_next", "Look >"),
@@ -97,9 +99,10 @@ static void fill_params(void) {   /* the faders, their channel numbers and value
     }
 }
 static int is_text(int i) {
-    return i == kRecHelp || i == kStatus || i == kInfo1 || i == kInfo2 || i == kSent1 || i == kSent2 || i == kIStat || i == kPInfo || (i >= kFc0 && i < kPort);
+    return i == kRecHelp || i == kLaneInfo || i == kStatus || i == kInfo1 || i == kInfo2 || i == kSent1 || i == kSent2 || i == kIStat || i == kPInfo || (i >= kFc0 && i < kPort);
 }
 
+#define LANE_MAX 8192
 /* a look; len: how long it stays on after its note (0 = while the note is held), fade: how long it then takes to go dark */
 typedef struct { char name[48]; int n; unsigned short ch[NCH]; unsigned char v[NCH]; float len, fade; } Look;
 static float len_secs(float norm) { return norm <= 0.0005f ? 0 : 0.05f * powf(600.0f, norm); }   /* 0.05 .. 30 s */
@@ -130,6 +133,10 @@ typedef struct {
     float fs;
     volatile float cphase;        /* Hue Cycle: where it is round the wheel */
     int cc_sent;                  /* the Hue CC Knob's last CC 1 value */
+    /* the hue lane: Hue moves recorded against the sequence's beats (Record Hue), played back with it (Play Hue) */
+    int nlane, lane_rep;
+    double lane_b[LANE_MAX], lane_prev;
+    float lane_v[LANE_MAX];
     DmxOut o;                     /* the box (dmx_out.h: ports, log, the bus shared with our other DMX plugins) */
     volatile unsigned nnotes;     /* notes received (the log) */
     char status[200], sent[2][96], istat[200];
@@ -503,6 +510,50 @@ static void store_faders(Plugin *s, int add) {   /* (mu held) into the look the 
 }
 
 /* ---- the host side ------------------------------------------------------------------------------------------- */
+/* ---- the hue lane (mu held) ------------------------------------------------------------------------------------- */
+static int lane_find(const Plugin *s, double b) {   /* the last point at or before b (-1: none) */
+    int lo = 0, hi = s->nlane;
+    while (lo < hi) { const int m = (lo + hi) / 2; if (s->lane_b[m] <= b) lo = m + 1; else hi = m; }
+    return lo - 1;
+}
+static float lane_at(const Plugin *s, double b) {   /* the recorded hue at beat b (each point holds until the next) */
+    const int k = lane_find(s, b);
+    return s->lane_v[k < 0 ? 0 : k];
+}
+static void lane_erase(Plugin *s, double b0, double b1) {   /* the points in [b0, b1) go */
+    int a = lane_find(s, b0 - 1e-9) + 1, z = a;
+    while (z < s->nlane && s->lane_b[z] < b1) z++;
+    if (z > a) { memmove(s->lane_b + a, s->lane_b + z, (size_t)(s->nlane - z) * sizeof(double)); memmove(s->lane_v + a, s->lane_v + z, (size_t)(s->nlane - z) * sizeof(float)); s->nlane -= z - a; }
+}
+static void lane_put(Plugin *s, double b, float v) {
+    if (s->nlane >= LANE_MAX) return;
+    const int at = lane_find(s, b) + 1;
+    memmove(s->lane_b + at + 1, s->lane_b + at, (size_t)(s->nlane - at) * sizeof(double));
+    memmove(s->lane_v + at + 1, s->lane_v + at, (size_t)(s->nlane - at) * sizeof(float));
+    s->lane_b[at] = b; s->lane_v[at] = v; s->nlane++;
+}
+static void lane_run(Plugin *s, AEffect *e, int n) {   /* (audio thread) record or play the hue with the host's beats */
+    const int rec = s->norm[kLaneRec] > 0.5f, play = s->norm[kLanePlay] > 0.5f;
+    if (!s->master || (!rec && (!play || !s->nlane))) { s->lane_prev = -1; return; }
+    const VstTimeInfo *ti = (const VstTimeInfo *)s->master(e, audioMasterGetTime, 0, kVstPpqPosValid | kVstTempoValid, NULL, 0);
+    if (!ti || !(ti->flags & kVstTransportPlaying) || !(ti->flags & kVstPpqPosValid)) { s->lane_prev = -1; return; }
+    const double tempo = ti->flags & kVstTempoValid && ti->tempo > 1 ? ti->tempo : 120, sr = ti->sampleRate > 1000 ? ti->sampleRate : s->fs;
+    const double b0 = ti->ppqPos, b1 = b0 + n * tempo / 60.0 / sr;
+    if (pthread_mutex_trylock(&s->mu)) return;   /* (busy: next block) */
+    if (rec) {   /* what was there goes; the hue now is kept where it changed (or where a pass starts) */
+        const float v = s->norm[kHue];
+        lane_erase(s, b0, b1);
+        const int k = lane_find(s, b0);
+        if (s->lane_prev < 0 || k < 0 || fabsf(v - lane_at(s, b0)) > 0.002f || b0 - s->lane_b[k] > 2) lane_put(s, b0, v);
+        s->lane_prev = b1;
+        if (++s->lane_rep % 32 == 0) text_changed(s, kLaneInfo);
+    } else {
+        const float v = lane_at(s, b0);
+        if (fabsf(v - s->norm[kHue]) > 1e-4f) { s->norm[kHue] = v; if (++s->lane_rep % 8 == 0) s->automate[kHue] = 1; }
+    }
+    pthread_mutex_unlock(&s->mu);
+}
+
 static void process(AEffect *e, float **in, float **out, int32_t n) {
     Plugin *s = (Plugin *)e->object;
     (void)in;
@@ -519,6 +570,7 @@ static void process(AEffect *e, float **in, float **out, int32_t n) {
         if (s->update_display) { s->update_display = 0; s->master(e, audioMasterUpdateDisplay, 0, 0, NULL, 0); }
     }
     cycle_run(s->master, e, n, s->fs, option_of(s->norm[kCycle], 9), &s->cphase);
+    lane_run(s, e, n);
     for (int c = 0; c < 2; c++) if (out && out[c]) memset(out[c], 0, (size_t)n * sizeof(float));   /* (no sound) */
 }
 
@@ -595,6 +647,8 @@ static void setParameter(AEffect *e, int32_t i, float v) {
         s->update_display = 1;
         break;
     }
+    case kLaneClear: if (v > 0.5f) { s->nlane = 0; text_changed(s, kLaneInfo); } s->norm[i] = 0; break;
+    case kLaneRec: s->norm[i] = v > 0.5f ? 1.0f : 0.0f; s->lane_prev = -1; text_changed(s, kLaneInfo); break;
     case kAddPlay: s->norm[i] = v > 0.5f ? 1.0f : 0.0f; s->update_display = 1; break;
     case kLen: s->norm[i] = v; s->looks[resolve(s, s->key)].len = len_secs(v); s->update_display = 1; break;
     case kFade: s->norm[i] = v; s->looks[resolve(s, s->key)].fade = fade_secs(v); s->update_display = 1; break;
@@ -633,7 +687,11 @@ static void display(Plugin *s, int i, char *t, int max) {
                  snprintf(t, (size_t)max, "%s to %s", a1, b1); break; }
     case kAddPlay: snprintf(t, (size_t)max, "%s", s->norm[i] > 0.5f ? "On: play notes to add" : "Off"); break;
     case kHue: { const float h = pv(&P[kHue], s->norm[kHue]); if (h < 0.5f || h > 359.5f) snprintf(t, (size_t)max, "Off"); else snprintf(t, (size_t)max, "%.0f deg", h); break; }
-    case kRecHelp: snprintf(t, (size_t)max, "To record: track MIDI input = Pitch to MIDI, Overdub, turn HUE CC KNOB"); break;
+    case kRecHelp: snprintf(t, (size_t)max, "RECORD HUE on, play the sequence, turn HUE. PLAY HUE plays your moves back"); break;
+    case kLaneInfo:
+        if (!s->nlane) snprintf(t, (size_t)max, "%s", s->norm[kLaneRec] > 0.5f ? "Recording: press Play and turn the Hue" : "No hue moves recorded");
+        else snprintf(t, (size_t)max, "%sHue lane: %d points, bar %d to bar %d", s->norm[kLaneRec] > 0.5f ? "Recording. " : "", s->nlane, (int)(s->lane_b[0] / 4) + 1, (int)(s->lane_b[s->nlane - 1] / 4) + 1);
+        break;
     case kHueRec: snprintf(t, (size_t)max, "%.0f deg%s", s->norm[i] * 360, mpc_p2m_send ? " (CC 1 out)" : " (no MIDI port)"); break;
     case kHueLights: snprintf(t, (size_t)max, "%d lights (ch 1-%d)", (int)pv(&P[i], s->norm[i]), (int)pv(&P[i], s->norm[i]) * (option_of(s->norm[kHueLayout], 2) ? 3 : 4)); break;
     case kPInfo: {   /* every key on the selected look */
@@ -682,7 +740,7 @@ static void display(Plugin *s, int i, char *t, int max) {
 static char *chunk_buf;
 static int get_chunk(Plugin *s, void **out) {
     pthread_mutex_lock(&s->mu);
-    size_t cap = 4096 + (size_t)NKEYS * 64;
+    size_t cap = 4096 + (size_t)NKEYS * 64 + (size_t)s->nlane * 32;
     for (int k = 0; k < NKEYS; k++) cap += (size_t)s->looks[k].n * 9;
     free(chunk_buf);
     chunk_buf = malloc(cap);
@@ -700,6 +758,8 @@ static int get_chunk(Plugin *s, void **out) {
         n += (size_t)snprintf(chunk_buf + n, cap - n, " L%.3f F%.3f |%s\n", g->len, g->fade, nm);
     }
     for (int k = 0; k < NKEYS; k++) if (s->link[k] >= 0) n += (size_t)snprintf(chunk_buf + n, cap - n, "l %d %d\n", k, s->link[k]);
+    n += (size_t)snprintf(chunk_buf + n, cap - n, "lane %d %d\n", s->norm[kLaneRec] > 0.5f, s->norm[kLanePlay] > 0.5f);
+    for (int k = 0; k < s->nlane; k++) n += (size_t)snprintf(chunk_buf + n, cap - n, "hl %.5f %.5f\n", s->lane_b[k], s->lane_v[k]);
     pthread_mutex_unlock(&s->mu);
     *out = chunk_buf;
     return (int)n;
@@ -710,6 +770,7 @@ static void set_chunk(Plugin *s, const char *p, int len) {
     if (!t) return;
     memcpy(t, p, (size_t)len); t[len] = 0;
     pthread_mutex_lock(&s->mu);
+    s->nlane = 0;
     memset(s->looks, 0, sizeof s->looks);
     for (int k = 0; k < NKEYS; k++) s->link[k] = -1;
     for (char *line = strtok(t + 6, "\n"); line; line = strtok(NULL, "\n")) {
@@ -725,6 +786,8 @@ static void set_chunk(Plugin *s, const char *p, int len) {
             if (sscanf(line + 4, "%f %f %f %f", &h, &l, &y, &c) >= 3) { s->norm[kCycle] = clampf(c, 0, 1); s->automate[kCycle] = 1; s->norm[kHue] = clampf(h, 0, 1); s->norm[kHueLights] = clampf(l, 0, 1); s->norm[kHueLayout] = clampf(y, 0, 1);
                                                                    s->automate[kHue] = s->automate[kHueLights] = s->automate[kHueLayout] = 1; }
         }
+        else if (sscanf(line, "lane %d %d", &a, &b) == 2) { s->norm[kLaneRec] = 0; s->norm[kLanePlay] = b ? 1.0f : 0.0f; s->automate[kLaneRec] = s->automate[kLanePlay] = 1; (void)a; }   /* (never restored recording) */
+        else if (!strncmp(line, "hl ", 3)) { double hb; float hv; if (sscanf(line + 3, "%lf %f", &hb, &hv) == 2 && s->nlane < LANE_MAX && (!s->nlane || hb > s->lane_b[s->nlane - 1])) { s->lane_b[s->nlane] = hb; s->lane_v[s->nlane++] = clampf(hv, 0, 1); } }
         else if (sscanf(line, "l %d %d", &a, &b) == 2 && a >= 0 && a < NKEYS && b >= 0 && b < NKEYS && a != b) s->link[a] = b;
         else if (sscanf(line, "g %d %d", &a, &b) == 2 && a >= 0 && a < NKEYS) {
             Look *g = &s->looks[a];
