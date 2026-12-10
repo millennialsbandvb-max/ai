@@ -35,13 +35,14 @@
 #define MAXPROJ 200
 #define MAXTRK 32
 
+static const char *const LAYOUTS[] = {"RGBW (4 ch)", "RGB (3 ch)"};
 static const char *const BOXES[] = {"Auto", "USB Pro", "Open DMX"};   /* (Auto: asks the box; a USB Pro answers) */
 static const char *const KINDS[] = {"USB Pro", "Open DMX"};
 enum {
     kStatus, kKey, kKeyPrev, kKeyNext, kLearn, kShow, kStore, kAdd, kClear, kInfo1, kInfo2,
     kPage, kPagePrev, kPageNext, kRelease, kFad0, kFc0 = kFad0 + NFAD, kFv0 = kFc0 + NFAD,
     kPort = kFv0 + NFAD, kPortPrev, kPortNext, kBox, kSent1, kSent2,
-    kProj, kProjPrev, kProjNext, kTrack, kTrackPrev, kTrackNext, kImport, kIStat, kLink, kLinkPrev, kLinkNext, kLen, kFade, kLook, kLookPrev, kLookNext, kOct, kOctPrev, kOctNext, kAddPlay, kPInfo, kSave, kPiano0, kNumParams = kPiano0 + 24
+    kProj, kProjPrev, kProjNext, kTrack, kTrackPrev, kTrackNext, kImport, kIStat, kLink, kLinkPrev, kLinkNext, kLen, kFade, kLook, kLookPrev, kLookNext, kOct, kOctPrev, kOctNext, kAddPlay, kPInfo, kSave, kHue, kHueLights, kHueLayout, kPiano0, kNumParams = kPiano0 + 24
 };
 #define RO(k, n) PRESET(k, n)   /* a read-only text (the page's readouts) */
 static ParamDef P[kNumParams] = {
@@ -56,7 +57,9 @@ static ParamDef P[kNumParams] = {
     [kBox] = OPT("box", "Box", BOXES, 0), [kSent1] = RO("sent1", "Out 1-8"), [kSent2] = RO("sent2", "Out 9-16"),
     [kProj] = PRESET("proj", "Project"), [kProjPrev] = BUTTON("proj_prev", "Project <"), [kProjNext] = BUTTON("proj_next", "Project >"),
     [kTrack] = PRESET("track", "DMX Track"), [kTrackPrev] = BUTTON("track_prev", "DMX Track <"),
-    [kTrackNext] = BUTTON("track_next", "DMX Track >"), [kImport] = BUTTON("import", "Load Looks"), [kSave] = BUTTON("save", "Save to Drive"), [kIStat] = RO("istat", "Import"),
+    [kTrackNext] = BUTTON("track_next", "DMX Track >"), [kImport] = BUTTON("import", "Load Looks"), [kSave] = BUTTON("save", "Save to Drive"),
+    [kHue] = LIN("hue", "Hue", 0, 360, 0, ""), [kHueLights] = INTP("hue_lights", "Hue Lights", 1, 128, 4, ""),
+    [kHueLayout] = OPT("hue_layout", "Light Layout", LAYOUTS, 0), [kIStat] = RO("istat", "Import"),
     [kLink] = PRESET("link", "Same As"), [kLinkPrev] = BUTTON("link_prev", "Same As <"), [kLinkNext] = BUTTON("link_next", "Same As >"),
     [kLen] = LIN("len", "Length", 0, 1, 0, ""), [kFade] = LIN("fade", "Fade", 0, 1, 0, ""),
     [kLook] = PRESET("look", "Look"), [kLookPrev] = BUTTON("look_prev", "Look <"), [kLookNext] = BUTTON("look_next", "Look >"),
@@ -223,6 +226,7 @@ static int serial_open(const char *path, int box) {
     const int f = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (f < 0) return -1;
     fcntl(f, F_SETFL, 0);   /* blocking writes from here on */
+    { struct stat st; if (fstat(f, &st) == 0 && S_ISREG(st.st_mode)) fcntl(f, F_SETFL, O_APPEND); }   /* (tests: a file for the box) */
     struct termios tio;
     int r_set = -1, r_get2 = -1, r_set2 = -1, r_rts = -1;
     unsigned speed = 0;
@@ -444,6 +448,31 @@ static void *out_thread(void *arg) {
         unsigned char frame[NCH];
         pthread_mutex_lock(&s->mu);
         render(s, frame);
+        {   /* Hue: every colour light's red / green / blue turned round the colour wheel (white and brightness kept);
+             * lights in groups of 4 (RGBW) or 3 (RGB) channels from channel 1, the first Hue Lights of them */
+            const float hue = pv(&P[kHue], s->norm[kHue]) / 360.0f;
+            const int stride = option_of(s->norm[kHueLayout], 2) ? 3 : 4, nl = (int)pv(&P[kHueLights], s->norm[kHueLights]);
+            for (int l = 0; hue > 0.0005f && hue < 0.9995f && l < nl && l * stride + 2 < NCH; l++) {
+                unsigned char *c = frame + l * stride;
+                const float r = c[0] / 255.0f, g = c[1] / 255.0f, b = c[2] / 255.0f;
+                const float mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b)), d = mx - mn;
+                if (d <= 0) continue;   /* (no colour: white or dark stays) */
+                float h = mx == r ? (g - b) / d : mx == g ? 2 + (b - r) / d : 4 + (r - g) / d;
+                h = h / 6 + hue; h -= floorf(h);
+                const float sat = d / mx, h6 = h * 6, f = h6 - floorf(h6);
+                const float p_ = mx * (1 - sat), q = mx * (1 - sat * f), t_ = mx * (1 - sat * (1 - f));
+                float o[3];
+                switch ((int)h6 % 6) {
+                case 0: o[0] = mx; o[1] = t_; o[2] = p_; break;
+                case 1: o[0] = q; o[1] = mx; o[2] = p_; break;
+                case 2: o[0] = p_; o[1] = mx; o[2] = t_; break;
+                case 3: o[0] = p_; o[1] = q; o[2] = mx; break;
+                case 4: o[0] = t_; o[1] = p_; o[2] = mx; break;
+                default: o[0] = mx; o[1] = p_; o[2] = q; break;
+                }
+                for (int k = 0; k < 3; k++) c[k] = (unsigned char)lrintf(clampf(o[k], 0, 1) * 255);
+            }
+        }
         memcpy(s->frame, frame, NCH);
         const double t = now_s();
         if (t - s->ports_at > 2) scan_ports(s);
@@ -816,6 +845,8 @@ static void display(Plugin *s, int i, char *t, int max) {
     case kOct: { char a1[24], b1[24]; note_name(s->oct * 12, a1, sizeof a1); note_name(s->oct * 12 + NPIANO - 1 > 127 ? 127 : s->oct * 12 + NPIANO - 1, b1, sizeof b1);
                  snprintf(t, (size_t)max, "%s to %s", a1, b1); break; }
     case kAddPlay: snprintf(t, (size_t)max, "%s", s->norm[i] > 0.5f ? "On: play notes to add" : "Off"); break;
+    case kHue: { const float h = pv(&P[kHue], s->norm[kHue]); if (h < 0.5f || h > 359.5f) snprintf(t, (size_t)max, "Off"); else snprintf(t, (size_t)max, "%.0f deg", h); break; }
+    case kHueLights: snprintf(t, (size_t)max, "%d lights (ch 1-%d)", (int)pv(&P[i], s->norm[i]), (int)pv(&P[i], s->norm[i]) * (option_of(s->norm[kHueLayout], 2) ? 3 : 4)); break;
     case kPInfo: {   /* every key on the selected look */
         const int target = resolve(s, s->key);
         int n = snprintf(t, (size_t)max, "Plays this look:"), cnt = 0;
@@ -867,7 +898,8 @@ static int get_chunk(Plugin *s, void **out) {
     free(chunk_buf);
     chunk_buf = malloc(cap);
     if (!chunk_buf) { pthread_mutex_unlock(&s->mu); return 0; }
-    size_t n = (size_t)snprintf(chunk_buf, cap, "TDMX1\nport %s\nbox2 %d\nkey %d\npage %d\noct %d\n", s->port_name, option_of(s->norm[kBox], 3), s->key, s->page, s->oct);
+    size_t n = (size_t)snprintf(chunk_buf, cap, "TDMX1\nport %s\nbox2 %d\nkey %d\npage %d\noct %d\nhue %.4f %.4f %.4f\n", s->port_name, option_of(s->norm[kBox], 3), s->key, s->page, s->oct,
+                                s->norm[kHue], s->norm[kHueLights], s->norm[kHueLayout]);
     for (int k = 0; k < NKEYS; k++) {
         const Look *g = &s->looks[k];
         if (!g->n && !g->name[0] && g->len <= 0 && g->fade <= 0) continue;
@@ -899,6 +931,11 @@ static void set_chunk(Plugin *s, const char *p, int len) {
         else if (sscanf(line, "key %d", &a) == 1 && a >= 0 && a < NKEYS) s->key = a;
         else if (sscanf(line, "page %d", &a) == 1 && a >= 0 && a < NPAGES) s->page = a;
         else if (sscanf(line, "oct %d", &a) == 1 && a >= 0 && a < NOCT) s->oct = a;
+        else if (!strncmp(line, "hue ", 4)) {
+            float h, l, y;
+            if (sscanf(line + 4, "%f %f %f", &h, &l, &y) == 3) { s->norm[kHue] = clampf(h, 0, 1); s->norm[kHueLights] = clampf(l, 0, 1); s->norm[kHueLayout] = clampf(y, 0, 1);
+                                                                   s->automate[kHue] = s->automate[kHueLights] = s->automate[kHueLayout] = 1; }
+        }
         else if (sscanf(line, "l %d %d", &a, &b) == 2 && a >= 0 && a < NKEYS && b >= 0 && b < NKEYS && a != b) s->link[a] = b;
         else if (sscanf(line, "g %d %d", &a, &b) == 2 && a >= 0 && a < NKEYS) {
             Look *g = &s->looks[a];

@@ -36,21 +36,19 @@ static void note(int on, int n, int vel) {
 }
 static void wait_frames(void) { usleep(150000); }
 /* the last whole packet written to the file */
-static int last_packet(int box, unsigned char *ch) {
+static int last_packet(int box, unsigned char *ch) {   /* the newest whole packet in the file (searched from the end) */
     FILE *f = fopen(port, "rb");
     if (!f) return 0;
+    static unsigned char b[1 << 21];
     fseek(f, 0, SEEK_END);
-    const long len = ftell(f), size = box ? 513 : 518;
-    if (len < size) { fclose(f); return 0; }
-    unsigned char p[520];
-    fseek(f, (len / size - 1) * size, SEEK_SET);
-    const int ok = fread(p, 1, (size_t)size, f) == (size_t)size;
+    const long len = ftell(f), st = len > (long)sizeof b ? len - (long)sizeof b : 0;
+    fseek(f, st, SEEK_SET);
+    const long n = (long)fread(b, 1, sizeof b, f);
     fclose(f);
-    if (!ok) return 0;
-    if (box) { if (p[0] != 0) return 0; memcpy(ch, p + 1, 512); return 1; }
-    if (p[0] != 0x7E || p[1] != 6 || p[2] != (513 & 255) || p[3] != (513 >> 8) || p[4] != 0 || p[517] != 0xE7) return 0;
-    memcpy(ch, p + 5, 512);
-    return 1;
+    if (box) { const long size = 513; if (n < size) return 0; const long at = ((len / size) - 1) * size - st; if (at < 0 || b[at] != 0) return 0; memcpy(ch, b + at + 1, 512); return 1; }
+    for (long p = n - 518; p >= 0; p--)
+        if (b[p] == 0x7E && b[p + 1] == 6 && b[p + 2] == (513 & 255) && b[p + 3] == (513 >> 8) && b[p + 4] == 0 && b[p + 517] == 0xE7) { memcpy(ch, b + p + 5, 512); return 1; }
+    return 0;
 }
 static AEffect *load(const char *so) {
     void *h = dlopen(so, RTLD_NOW | RTLD_LOCAL);
@@ -229,6 +227,15 @@ int main(int argc, char **argv) {
     disp("Port", t); CHECK(!strncmp(t, port, 72), "restored port");
     press("Key <");
     disp("Look Values", t); CHECK(!strcmp(t, "20=200"), "restored look: %s", t);
+    /* Hue: red Red wash (1=255 3=40 on light 1: ch 1 R, ch 3 B) turned 120 degrees -> green */
+    fx->setParameter(fx, param("Hue"), 120.0f / 360);
+    note(1, 60, 127); usleep(500000);   /* (slow under qemu) */
+    CHECK(last_packet(0, ch) && ch[0] < 60 && ch[1] > 240 && ch[2] < 10 && ch[3] == 0, "hue 120: red -> green (%d %d %d, W %d)", ch[0], ch[1], ch[2], ch[3]);
+    note(0, 60, 0);
+    fx->setParameter(fx, param("Hue"), 0);
+    note(1, 60, 127); usleep(500000);
+    CHECK(last_packet(0, ch) && ch[0] == 255 && ch[2] == 40, "hue off: back to red (%d %d)", ch[0], ch[2]);
+    note(0, 60, 0);
     /* Save to Drive, then Load in a fresh plugin */
     press("Save to Drive");
     disp("Import", t); CHECK(strstr(t, "Saved") && strstr(t, "MPC Looks 001.thinkin"), "%s", t);
