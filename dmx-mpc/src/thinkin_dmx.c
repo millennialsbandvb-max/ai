@@ -25,19 +25,16 @@
 #include <unistd.h>
 
 #include "vocal_core.h"
+#include "dmx_out.h"
 #include "../../t3k-mpc/src/t3k_json.h"
 
-#define NCH 512
 #define NKEYS 128
 #define NFAD 16
 #define NPAGES (NCH / NFAD)
-#define MAXPORTS 16
 #define MAXPROJ 200
 #define MAXTRK 32
 
 static const char *const LAYOUTS[] = {"RGBW (4 ch)", "RGB (3 ch)"};
-static const char *const BOXES[] = {"Auto", "USB Pro", "Open DMX"};   /* (Auto: asks the box; a USB Pro answers) */
-static const char *const KINDS[] = {"USB Pro", "Open DMX"};
 enum {
     kStatus, kKey, kKeyPrev, kKeyNext, kLearn, kShow, kStore, kAdd, kClear, kInfo1, kInfo2,
     kPage, kPagePrev, kPageNext, kRelease, kFad0, kFc0 = kFad0 + NFAD, kFv0 = kFc0 + NFAD,
@@ -124,14 +121,9 @@ typedef struct {
     volatile unsigned char alive[NKEYS];       /* on, or still in its length / fade */
     int link[NKEYS];
     int oct;                                   /* the KEYS page's piano starts at note oct * 12 */                           /* "Same As": the key whose look this key plays (-1: its own) */
-    int key, page, port, nports;
-    char ports[MAXPORTS][128];    /* [0] Auto, [1] Off, then the found ones */
-    char pinfo[MAXPORTS][64];     /* the USB device's maker / product (sysfs), "" if none */
-    int pftdi[MAXPORTS];          /* 1: an FTDI chip (vendor 0403: every Enttec) */
+    int key, page;
+    DmxOut o;                     /* the box (dmx_out.h: ports, log, the bus shared with our other DMX plugins) */
     volatile unsigned nnotes;     /* notes received (the log) */
-    char logpath[300];
-    char port_name[128];          /* the chosen one (saved), "Auto" or "Off" */
-    double ports_at;
     char status[200], sent[2][96], istat[200];
     unsigned char frame[NCH];
     /* the import */
@@ -215,201 +207,6 @@ static void set_link(Plugin *s, int target) {   /* -1: its own look */
     look_text(s);
 }
 
-/* ---- serial: an Enttec DMX USB Pro (as thinkin), or an Open DMX cable ---------------------------------------- */
-struct termios2_ { tcflag_t c_iflag, c_oflag, c_cflag, c_lflag; cc_t c_line; cc_t c_cc[19]; speed_t c_ispeed, c_ospeed; };
-#define TCGETS2_ _IOR('T', 0x2A, struct termios2_)
-#define TCSETS2_ _IOW('T', 0x2B, struct termios2_)
-static char serial_note[200];
-static volatile int break_note = -1;   /* the first frame's break: 1 the driver's, 0 the slow-byte fallback (2: logged) */
-static int serial_open(const char *path, int box) {
-    serial_note[0] = 0;
-    const int f = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK);
-    if (f < 0) return -1;
-    fcntl(f, F_SETFL, 0);   /* blocking writes from here on */
-    { struct stat st; if (fstat(f, &st) == 0 && S_ISREG(st.st_mode)) fcntl(f, F_SETFL, O_APPEND); }   /* (tests: a file for the box) */
-    struct termios tio;
-    int r_set = -1, r_get2 = -1, r_set2 = -1, r_rts = -1;
-    unsigned speed = 0;
-    if (tcgetattr(f, &tio) == 0) {
-        cfmakeraw(&tio);
-        cfsetospeed(&tio, B57600); cfsetispeed(&tio, B57600);
-        if (box == 1) tio.c_cflag |= CSTOPB;   /* Open DMX: 8N2 */
-        tio.c_cflag |= CLOCAL | CREAD;
-        tio.c_cflag &= ~(tcflag_t)CRTSCTS;   /* no flow control */
-        tio.c_iflag &= ~(tcflag_t)(IXON | IXOFF | IXANY);
-        tio.c_cc[VMIN] = 0; tio.c_cc[VTIME] = 0;
-        r_set = tcsetattr(f, TCSANOW, &tio);
-        if (box == 1) {   /* 250 kbaud (not a standard rate: termios2 BOTHER) */
-            struct termios2_ t2;
-            if ((r_get2 = ioctl(f, TCGETS2_, &t2)) == 0) {
-                t2.c_cflag &= ~0010017u; t2.c_cflag |= 0010000u;   /* ~CBAUD, BOTHER */
-                t2.c_ispeed = t2.c_ospeed = 250000;
-                r_set2 = ioctl(f, TCSETS2_, &t2);
-                if (ioctl(f, TCGETS2_, &t2) == 0) speed = t2.c_ospeed;
-            }
-            /* Enttec's own Open DMX code (FTD2XX) clears RTS after opening; Linux raises RTS and DTR on open */
-            int m = TIOCM_RTS;
-            r_rts = ioctl(f, TIOCMBIC, &m);
-        }
-    }
-    int lines = 0;
-    ioctl(f, TIOCMGET, &lines);
-    snprintf(serial_note, sizeof serial_note, "termios %d, termios2 get %d set %d, speed now %u, clear RTS %d, lines RTS %d DTR %d",
-             r_set, r_get2, r_set2, speed, r_rts, !!(lines & TIOCM_RTS), !!(lines & TIOCM_DTR));
-    return f;
-}
-static int write_all(int f, const unsigned char *p, size_t n) {
-    while (n > 0) {
-        const ssize_t w = write(f, p, n);
-        if (w <= 0) { if (w < 0 && errno == EINTR) continue; return 0; }
-        p += w; n -= (size_t)w;
-    }
-    return 1;
-}
-/* thinkin's enttecPacket: 0x7E, label 6, length (513) lo/hi, start code 0, the 512 channels, 0xE7 */
-static size_t enttec_packet(const unsigned char *f, unsigned char *p) {
-    const int len = NCH + 1;
-    p[0] = 0x7E; p[1] = 6; p[2] = (unsigned char)(len & 0xff); p[3] = (unsigned char)(len >> 8); p[4] = 0;
-    memcpy(p + 5, f, NCH);
-    p[5 + NCH] = 0xE7;
-    return NCH + 6;
-}
-static int send_frame(int f, int box, const unsigned char *frame) {   /* box: 0 USB Pro, 1 Open DMX */
-    unsigned char pk[NCH + 8];
-    if (box == 0) return write_all(f, pk, enttec_packet(frame, pk));
-    /* Open DMX: break (>= 88 us), mark after break, start code + 512 channels */
-    const int rb = ioctl(f, TIOCSBRK, 0);
-    if (rb == 0) { usleep(120); ioctl(f, TIOCCBRK, 0); usleep(16); }
-    else {   /* no break from the driver: a 0 byte at 57600 is low for 156 us (a break), its stop bit the mark */
-        struct termios2_ t2;
-        if (ioctl(f, TCGETS2_, &t2) == 0) {
-            t2.c_ispeed = t2.c_ospeed = 57600; ioctl(f, TCSETS2_, &t2);
-            const unsigned char z = 0; write_all(f, &z, 1); tcdrain(f);
-            t2.c_ispeed = t2.c_ospeed = 250000; ioctl(f, TCSETS2_, &t2);
-        }
-    }
-    if (break_note == -1) break_note = rb == 0 ? 1 : 0;
-    pk[0] = 0;
-    memcpy(pk + 1, frame, NCH);
-    const int ok = write_all(f, pk, NCH + 1);
-    tcdrain(f);
-    return ok;
-}
-/* Auto: a DMX USB Pro answers "Get Widget Parameters" (label 3); an Open DMX cable (a bare FTDI chip) can't */
-static int ask_pro(int f) {
-    static const unsigned char q[] = {0x7E, 3, 2, 0, 0, 0, 0xE7};
-    tcflush(f, TCIFLUSH);
-    if (!write_all(f, q, sizeof q)) return 0;
-    unsigned char r[64];
-    int got = 0;
-    for (int k = 0; k < 30 && got < 4; k++) {   /* up to ~300 ms */
-        const ssize_t n = read(f, r + got, sizeof r - (size_t)got);
-        if (n > 0) got += (int)n; else usleep(10000);
-    }
-    for (int k = 0; k + 1 < got; k++) if (r[k] == 0x7E && r[k + 1] == 3) return 1;
-    return 0;
-}
-static void read_line(const char *path, char *out, int max) {
-    out[0] = 0;
-    FILE *f = fopen(path, "r");
-    if (!f) return;
-    if (!fgets(out, max, f)) out[0] = 0;
-    fclose(f);
-    out[strcspn(out, "\r\n")] = 0;
-}
-/* the USB device behind /dev/<tty>: its vendor id and product name, from sysfs */
-static int usb_info(const char *tty, char *info, int max) {
-    char p[300], real[PATH_MAX], v[16] = "", m[64] = "", pr[64] = "";
-    info[0] = 0;
-    const char *sys = getenv("DMX_SYSFS");
-    snprintf(p, sizeof p, "%s/class/tty/%s/device", sys ? sys : "/sys", tty);
-    if (!realpath(p, real)) return 0;
-    for (int up = 0; up < 5; up++) {
-        char q[PATH_MAX + 20];
-        snprintf(q, sizeof q, "%s/idVendor", real);
-        read_line(q, v, sizeof v);
-        if (v[0]) {
-            snprintf(q, sizeof q, "%s/manufacturer", real); read_line(q, m, sizeof m);
-            snprintf(q, sizeof q, "%s/product", real); read_line(q, pr, sizeof pr);
-            break;
-        }
-        char *sl = strrchr(real, '/');
-        if (!sl || sl == real) break;
-        *sl = 0;
-    }
-    snprintf(info, (size_t)max, "%s%s%s", m, m[0] && pr[0] ? " " : "", pr[0] || m[0] ? pr : v);
-    return !strcasecmp(v, "0403");
-}
-static void dmx_log(Plugin *s, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void dmx_log(Plugin *s, const char *fmt, ...) {   /* a log on a drive, for us to read back (capped) */
-    if (!s->logpath[0]) return;
-    struct stat st;
-    if (stat(s->logpath, &st) == 0 && st.st_size > 200000) return;
-    FILE *f = fopen(s->logpath, "a");
-    if (!f) return;
-    time_t now = time(NULL);
-    char ts[32];
-    strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    fprintf(f, "%s  ", ts);
-    va_list ap;
-    va_start(ap, fmt);
-    vfprintf(f, fmt, ap);
-    va_end(ap);
-    fputc('\n', f);
-    fclose(f);
-}
-static void find_log(Plugin *s) {   /* the first drive we can write to (DMX_LOG: a folder, for tests) */
-    const char *dir = getenv("DMX_LOG");
-    if (dir) { snprintf(s->logpath, sizeof s->logpath, "%s/thinkin-dmx-log.txt", dir); return; }
-    DIR *d = opendir("/media");
-    if (!d) return;
-    struct dirent *e;
-    while ((e = readdir(d))) {
-        if (e->d_name[0] == '.') continue;
-        char p[300];
-        snprintf(p, sizeof p, "/media/%.200s", e->d_name);
-        if (access(p, W_OK) == 0) { snprintf(s->logpath, sizeof s->logpath, "%s/thinkin-dmx-log.txt", p); break; }
-    }
-    closedir(d);
-    if (!s->logpath[0] && access("/sdcard", W_OK) == 0) snprintf(s->logpath, sizeof s->logpath, "/sdcard/thinkin-dmx-log.txt");
-}
-static int port_rank(const Plugin *s, int i) {   /* FTDI first (an Enttec), then other USB serial, ACM last */
-    return (s->pftdi[i] ? 0 : 2) + (strstr(s->ports[i], "ttyACM") ? 1 : 0);
-}
-static void scan_ports(Plugin *s) {   /* (mu held) */
-    int n = 2;
-    s->pinfo[0][0] = s->pinfo[1][0] = 0; s->pftdi[0] = s->pftdi[1] = 0;
-    snprintf(s->ports[0], 128, "Auto"); snprintf(s->ports[1], 128, "Off");
-    const char *dev = getenv("DMX_DEV");   /* (tests: a folder standing in for /dev) */
-    if (!dev) dev = "/dev";
-    DIR *d = opendir(dev);
-    if (d) {
-        struct dirent *e;
-        char found[MAXPORTS][128]; int nf = 0;
-        while ((e = readdir(d)) && nf < MAXPORTS - 3)
-            if (!strncmp(e->d_name, "ttyUSB", 6) || !strncmp(e->d_name, "ttyACM", 6)) snprintf(found[nf++], 128, "%.100s/%.26s", dev, e->d_name);
-        closedir(d);
-        for (int a = 0; a < nf; a++) for (int b = a + 1; b < nf; b++) if (strcmp(found[b], found[a]) < 0) { char t[128]; memcpy(t, found[a], 128); memcpy(found[a], found[b], 128); memcpy(found[b], t, 128); }
-        for (int a = 0; a < nf; a++) { memcpy(s->ports[n], found[a], 128); s->pftdi[n] = usb_info(strrchr(found[a], '/') + 1, s->pinfo[n], 64); n++; }
-        for (int a = 2; a < n; a++) for (int b = a + 1; b < n; b++)   /* (FTDI ones first) */
-            if (port_rank(s, b) < port_rank(s, a)) {
-                char t[128], ti[64]; int tf = s->pftdi[a];
-                memcpy(t, s->ports[a], 128); memcpy(ti, s->pinfo[a], 64);
-                memcpy(s->ports[a], s->ports[b], 128); memcpy(s->pinfo[a], s->pinfo[b], 64); s->pftdi[a] = s->pftdi[b];
-                memcpy(s->ports[b], t, 128); memcpy(s->pinfo[b], ti, 64); s->pftdi[b] = tf;
-            }
-    }
-    const char *extra = getenv("DMX_PORT");   /* (tests: a file stands in for the box) */
-    if (extra && *extra && n < MAXPORTS) { snprintf(s->ports[n], 128, "%s", extra); s->pinfo[n][0] = 0; s->pftdi[n] = 0; n++; }
-    s->nports = n;
-    s->port = 0;
-    for (int i = 0; i < n; i++) if (!strcmp(s->ports[i], s->port_name)) s->port = i;
-    if (s->port == 0 && strcmp(s->port_name, "Auto")) {   /* the saved one isn't there now: keep its name */
-        if (n < MAXPORTS) { memcpy(s->ports[n], s->port_name, 128); snprintf(s->pinfo[n], 64, "not plugged in"); s->pftdi[n] = 0; s->port = n; s->nports = ++n; }
-    }
-    s->ports_at = now_s();
-}
-
 /* ---- the frame: thinkin's render + renderNotes + preview + live faders ---------------------------------------- */
 static void render(Plugin *s, unsigned char *out) {   /* (mu held) */
     memset(out, 0, NCH);
@@ -437,89 +234,58 @@ static void render(Plugin *s, unsigned char *out) {   /* (mu held) */
     }
     for (int c = 0; c < NCH; c++) if (s->live[c] >= 0) out[c] = (unsigned char)s->live[c];
 }
+static void hue_turn(Plugin *s, unsigned char *frame) {   /* (mu held) */
+    {   /* Hue: every colour light's red / green / blue turned round the colour wheel (white and brightness kept);
+         * lights in groups of 4 (RGBW) or 3 (RGB) channels from channel 1, the first Hue Lights of them */
+        const float hue = pv(&P[kHue], s->norm[kHue]) / 360.0f;
+        const int stride = option_of(s->norm[kHueLayout], 2) ? 3 : 4, nl = (int)pv(&P[kHueLights], s->norm[kHueLights]);
+        for (int l = 0; hue > 0.0005f && hue < 0.9995f && l < nl && l * stride + 2 < NCH; l++) {
+            unsigned char *c = frame + l * stride;
+            const float r = c[0] / 255.0f, g = c[1] / 255.0f, b = c[2] / 255.0f;
+            const float mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b)), d = mx - mn;
+            if (d <= 0) continue;   /* (no colour: white or dark stays) */
+            float h = mx == r ? (g - b) / d : mx == g ? 2 + (b - r) / d : 4 + (r - g) / d;
+            h = h / 6 + hue; h -= floorf(h);
+            const float sat = d / mx, h6 = h * 6, f = h6 - floorf(h6);
+            const float p_ = mx * (1 - sat), q = mx * (1 - sat * f), t_ = mx * (1 - sat * (1 - f));
+            float o[3];
+            switch ((int)h6 % 6) {
+            case 0: o[0] = mx; o[1] = t_; o[2] = p_; break;
+            case 1: o[0] = q; o[1] = mx; o[2] = p_; break;
+            case 2: o[0] = p_; o[1] = mx; o[2] = t_; break;
+            case 3: o[0] = p_; o[1] = q; o[2] = mx; break;
+            case 4: o[0] = t_; o[1] = p_; o[2] = mx; break;
+            default: o[0] = mx; o[1] = p_; o[2] = q; break;
+            }
+            for (int k = 0; k < 3; k++) c[k] = (unsigned char)lrintf(clampf(o[k], 0, 1) * 255);
+        }
+    }
+}
 static void *out_thread(void *arg) {
     Plugin *s = (Plugin *)arg;
-    int fd = -1, box_open = -1, kind = 0;
-    char open_name[128] = "", seen[600] = "", logged[200] = "";
-    double retry = 0, texts = 0;
+    double texts = 0;
     unsigned notes_logged = 0;
-    dmx_log(s, "thinkin DMX started");
+    dmx_log(&s->o, "thinkin DMX started");
     while (s->run) {
-        unsigned char frame[NCH];
+        unsigned char frame[NCH], sent[NCH];
         pthread_mutex_lock(&s->mu);
         render(s, frame);
-        {   /* Hue: every colour light's red / green / blue turned round the colour wheel (white and brightness kept);
-             * lights in groups of 4 (RGBW) or 3 (RGB) channels from channel 1, the first Hue Lights of them */
-            const float hue = pv(&P[kHue], s->norm[kHue]) / 360.0f;
-            const int stride = option_of(s->norm[kHueLayout], 2) ? 3 : 4, nl = (int)pv(&P[kHueLights], s->norm[kHueLights]);
-            for (int l = 0; hue > 0.0005f && hue < 0.9995f && l < nl && l * stride + 2 < NCH; l++) {
-                unsigned char *c = frame + l * stride;
-                const float r = c[0] / 255.0f, g = c[1] / 255.0f, b = c[2] / 255.0f;
-                const float mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b)), d = mx - mn;
-                if (d <= 0) continue;   /* (no colour: white or dark stays) */
-                float h = mx == r ? (g - b) / d : mx == g ? 2 + (b - r) / d : 4 + (r - g) / d;
-                h = h / 6 + hue; h -= floorf(h);
-                const float sat = d / mx, h6 = h * 6, f = h6 - floorf(h6);
-                const float p_ = mx * (1 - sat), q = mx * (1 - sat * f), t_ = mx * (1 - sat * (1 - f));
-                float o[3];
-                switch ((int)h6 % 6) {
-                case 0: o[0] = mx; o[1] = t_; o[2] = p_; break;
-                case 1: o[0] = q; o[1] = mx; o[2] = p_; break;
-                case 2: o[0] = p_; o[1] = mx; o[2] = t_; break;
-                case 3: o[0] = p_; o[1] = q; o[2] = mx; break;
-                case 4: o[0] = t_; o[1] = p_; o[2] = mx; break;
-                default: o[0] = mx; o[1] = p_; o[2] = q; break;
-                }
-                for (int k = 0; k < 3; k++) c[k] = (unsigned char)lrintf(clampf(o[k], 0, 1) * 255);
-            }
-        }
+        hue_turn(s, frame);
         memcpy(s->frame, frame, NCH);
-        const double t = now_s();
-        if (t - s->ports_at > 2) scan_ports(s);
-        char want[128] = "", ports[600] = "";
-        /* Auto: the first FTDI port (every Enttec is FTDI), else a ttyUSB one; never an ACM one (the MPC's own
-         * devices may be ACM) */
-        if (!strcmp(s->port_name, "Auto")) { for (int i = 2; i < s->nports && !want[0]; i++) if (port_rank(s, i) <= 2) memcpy(want, s->ports[i], 128); }
-        else if (strcmp(s->port_name, "Off")) memcpy(want, s->port_name, 128);
+        char want[128], ports[600];
+        dmx_want(&s->o, want, ports, sizeof ports);
         const int box = option_of(s->norm[kBox], 3);
-        for (int i = 2, n = 0; i < s->nports; i++)
-            n += snprintf(ports + n, sizeof ports - (size_t)n, "%s%s [%s]", n ? ", " : "", s->ports[i], s->pinfo[i][0] ? s->pinfo[i] : "?");
         pthread_mutex_unlock(&s->mu);
-        if (strcmp(ports, seen)) { snprintf(seen, sizeof seen, "%s", ports); dmx_log(s, "serial ports: %s", ports[0] ? ports : "none"); }
-
-        char st[200] = "";
-        if (fd >= 0 && (strcmp(want, open_name) || box != box_open)) { close(fd); fd = -1; retry = 0; }
-        if (fd < 0 && want[0] && t - retry > 2) {   /* (plugged back in: picked up again) */
-            retry = t;
-            fd = serial_open(want, 0);
-            if (fd < 0) dmx_log(s, "open %s failed: %s", want, strerror(errno));
-            else {
-                memcpy(open_name, want, 128); box_open = box;
-                kind = box == 2 ? 1 : 0;
-                if (box == 0) { kind = ask_pro(fd) || ask_pro(fd) ? 0 : 1; dmx_log(s, "%s: %s", want, kind ? "no answer to the USB Pro question: Open DMX" : "a DMX USB Pro answered"); }
-                if (kind == 1) { close(fd); fd = serial_open(want, 1); if (fd < 0) dmx_log(s, "reopen %s for Open DMX failed: %s", want, strerror(errno)); }
-                if (fd >= 0) dmx_log(s, "sending to %s as %s (%s)", want, KINDS[kind], serial_note);
-            }
-        }
-        if (fd >= 0 && !send_frame(fd, kind, frame)) { dmx_log(s, "write to %s failed: %s", open_name, strerror(errno)); close(fd); fd = -1; retry = t; snprintf(st, sizeof st, "%s stopped answering (unplugged?). Trying again...", open_name); }
-        else if (fd >= 0) snprintf(st, sizeof st, "Sending to %s (%s)", open_name, KINDS[kind]);
-        else if (!strcmp(s->port_name, "Off")) snprintf(st, sizeof st, "Output off");
-        else if (!want[0]) snprintf(st, sizeof st, "No Enttec found. Ports: %.150s", ports[0] ? ports : "none");
-        else snprintf(st, sizeof st, "Could not open %s", want);
-        if (break_note == 0 || break_note == 1) { dmx_log(s, "DMX break: %s", break_note ? "the driver's (TIOCSBRK ok)" : "TIOCSBRK failed, slow-byte break"); break_note = 2; }
-        if (strcmp(st, logged) || s->nnotes / 50 != notes_logged / 50) {
-            snprintf(logged, sizeof logged, "%s", st);
-            notes_logged = s->nnotes;
-            dmx_log(s, "%s; notes received %u; out 1-8: %d %d %d %d %d %d %d %d", st, s->nnotes, frame[0], frame[1], frame[2], frame[3], frame[4], frame[5], frame[6], frame[7]);
-        }
-
+        char st[200];
+        dmx_io(&s->o, "thinkin DMX", want, box, ports, frame, sent, st, sizeof st, s->nnotes, &notes_logged);
+        const double t = now_s();
         if (t - texts > 0.2) {   /* the readouts, 5 times a second at most */
             texts = t;
             char a[96], b[96];
             int n = snprintf(a, sizeof a, "1-8:");
-            for (int c = 0; c < 8; c++) n += snprintf(a + n, sizeof a - (size_t)n, " %d", frame[c]);
+            for (int c = 0; c < 8; c++) n += snprintf(a + n, sizeof a - (size_t)n, " %d", sent[c]);
             n = snprintf(b, sizeof b, "9-16:");
-            for (int c = 8; c < 16; c++) n += snprintf(b + n, sizeof b - (size_t)n, " %d", frame[c]);
+            for (int c = 8; c < 16; c++) n += snprintf(b + n, sizeof b - (size_t)n, " %d", sent[c]);
             pthread_mutex_lock(&s->mu);
             if (strcmp(st, s->status)) { snprintf(s->status, sizeof s->status, "%s", st); text_changed(s, kStatus); }
             if (strcmp(a, s->sent[0])) { snprintf(s->sent[0], sizeof s->sent[0], "%s", a); text_changed(s, kSent1); }
@@ -528,7 +294,7 @@ static void *out_thread(void *arg) {
         }
         usleep(25000);   /* about 40 frames a second, as thinkin */
     }
-    if (fd >= 0) close(fd);
+    bus_detach(&s->o);
     return NULL;
 }
 
@@ -757,10 +523,10 @@ static void step_list(Plugin *s, int which, int dir) {   /* (mu held) the < > ar
     }
     else if (which == kPage) { s->page = (s->page + dir + NPAGES) % NPAGES; faders_show(s); }
     else if (which == kPort) {
-        scan_ports(s);
-        s->port = (s->port + dir + s->nports) % s->nports;
-        memcpy(s->port_name, s->ports[s->port], 128);
-        set_stepper(s, kPort, s->port, s->nports);
+        scan_ports(&s->o);
+        s->o.port = (s->o.port + dir + s->o.nports) % s->o.nports;
+        memcpy(s->o.port_name, s->o.ports[s->o.port], 128);
+        set_stepper(s, kPort, s->o.port, s->o.nports);
     } else if (which == kProj) {
         scan_proj(s);
         if (s->nproj) open_proj(s, s->cur_proj < 0 ? (dir > 0 ? 0 : s->nproj - 1) : (s->cur_proj + dir + s->nproj) % s->nproj);
@@ -772,10 +538,10 @@ static void step_list(Plugin *s, int which, int dir) {   /* (mu held) the < > ar
     }
 }
 static int count_of(Plugin *s, int which) {
-    return which == kKey || which == kLook ? NKEYS : which == kOct ? NOCT : which == kLink ? NKEYS + 1 : which == kPage ? NPAGES : which == kPort ? s->nports : which == kProj ? s->nproj : s->ntrk;
+    return which == kKey || which == kLook ? NKEYS : which == kOct ? NOCT : which == kLink ? NKEYS + 1 : which == kPage ? NPAGES : which == kPort ? s->o.nports : which == kProj ? s->nproj : s->ntrk;
 }
 static int current_of(Plugin *s, int which) {
-    return which == kKey || which == kLook ? s->key : which == kOct ? s->oct : which == kLink ? s->link[s->key] + 1 : which == kPage ? s->page : which == kPort ? s->port : which == kProj ? s->cur_proj : s->cur_trk;
+    return which == kKey || which == kLook ? s->key : which == kOct ? s->oct : which == kLink ? s->link[s->key] + 1 : which == kPage ? s->page : which == kPort ? s->o.port : which == kProj ? s->cur_proj : s->cur_trk;
 }
 static void setParameter(AEffect *e, int32_t i, float v) {
     Plugin *s = (Plugin *)e->object;
@@ -865,7 +631,7 @@ static void display(Plugin *s, int i, char *t, int max) {
     case kInfo1: look_summary(&s->looks[resolve(s, s->key)], s->key, resolve(s, s->key), t, b, max); break;
     case kInfo2: look_summary(&s->looks[resolve(s, s->key)], s->key, resolve(s, s->key), a, t, max); break;
     case kPage: snprintf(t, (size_t)max, "Ch %d-%d", s->page * NFAD + 1, s->page * NFAD + NFAD); break;
-    case kPort: snprintf(t, (size_t)max, "%s", s->port_name); break;
+    case kPort: snprintf(t, (size_t)max, "%s", s->o.port_name); break;
     case kSent1: snprintf(t, (size_t)max, "%s", s->sent[0]); break;
     case kSent2: snprintf(t, (size_t)max, "%s", s->sent[1]); break;
     case kProj: snprintf(t, (size_t)max, "%s", s->cur_proj >= 0 && s->cur_proj < s->nproj ? base_name(s->proj[s->cur_proj]) : "Pick a .thinkin project"); break;
@@ -901,7 +667,7 @@ static int get_chunk(Plugin *s, void **out) {
     free(chunk_buf);
     chunk_buf = malloc(cap);
     if (!chunk_buf) { pthread_mutex_unlock(&s->mu); return 0; }
-    size_t n = (size_t)snprintf(chunk_buf, cap, "TDMX1\nport %s\nbox2 %d\nkey %d\npage %d\noct %d\nhue %.4f %.4f %.4f\n", s->port_name, option_of(s->norm[kBox], 3), s->key, s->page, s->oct,
+    size_t n = (size_t)snprintf(chunk_buf, cap, "TDMX1\nport %s\nbox2 %d\nkey %d\npage %d\noct %d\nhue %.4f %.4f %.4f\n", s->o.port_name, option_of(s->norm[kBox], 3), s->key, s->page, s->oct,
                                 s->norm[kHue], s->norm[kHueLights], s->norm[kHueLayout]);
     for (int k = 0; k < NKEYS; k++) {
         const Look *g = &s->looks[k];
@@ -928,7 +694,7 @@ static void set_chunk(Plugin *s, const char *p, int len) {
     for (int k = 0; k < NKEYS; k++) s->link[k] = -1;
     for (char *line = strtok(t + 6, "\n"); line; line = strtok(NULL, "\n")) {
         int a, b;
-        if (!strncmp(line, "port ", 5)) { snprintf(s->port_name, sizeof s->port_name, "%s", line + 5); }
+        if (!strncmp(line, "port ", 5)) { snprintf(s->o.port_name, sizeof s->o.port_name, "%s", line + 5); }
         else if (sscanf(line, "box2 %d", &a) == 1 && a >= 0 && a <= 2) s->norm[kBox] = (float)a / 2;
         else if (sscanf(line, "box %d", &a) == 1) s->norm[kBox] = a ? 1.0f : 0.5f;   /* (the first version: 0 USB Pro, 1 Open DMX) */
         else if (sscanf(line, "key %d", &a) == 1 && a >= 0 && a < NKEYS) s->key = a;
@@ -962,8 +728,8 @@ static void set_chunk(Plugin *s, const char *p, int len) {
             if (bar) snprintf(g->name, sizeof g->name, "%s", bar + 1);
         }
     }
-    scan_ports(s);
-    set_stepper(s, kPort, s->port, s->nports);
+    scan_ports(&s->o);
+    set_stepper(s, kPort, s->o.port, s->o.nports);
     set_key(s, s->key);
     faders_show(s);
     s->automate[kBox] = 1;
@@ -1034,7 +800,7 @@ static int dmx_pick(AEffect *e, int list, int op, int i, char *out, int max) {
     const int w = LIST_PARAM[list];
     pthread_mutex_lock(&s->mu);
     if (op == PL_COUNT && w == kProj) scan_proj(s);
-    if (op == PL_COUNT && w == kPort && now_s() - s->ports_at > 1) scan_ports(s);
+    if (op == PL_COUNT && w == kPort && now_s() - s->o.ports_at > 1) scan_ports(&s->o);
     int r = 0;
     if (op == PL_COUNT) r = count_of(s, w);
     else if (op == PL_CURRENT) r = current_of(s, w);
@@ -1049,14 +815,14 @@ static int dmx_pick(AEffect *e, int list, int op, int i, char *out, int max) {
             else { char nn[24]; note_name(i - 1, nn, sizeof nn); const Look *g = &s->looks[i - 1];
                    snprintf(out, (size_t)max, "%s%s%s", nn, g->name[0] ? "  " : "", g->name); }
         } else if (w == kPage) snprintf(out, (size_t)max, "Ch %d-%d", i * NFAD + 1, i * NFAD + NFAD);
-        else if (w == kPort) snprintf(out, (size_t)max, "%s%s%s", s->ports[i], s->pinfo[i][0] ? "  " : "", s->pinfo[i]);
+        else if (w == kPort) snprintf(out, (size_t)max, "%s%s%s", s->o.ports[i], s->o.pinfo[i][0] ? "  " : "", s->o.pinfo[i]);
         else if (w == kProj) snprintf(out, (size_t)max, "%s", base_name(s->proj[i]));
         else snprintf(out, (size_t)max, "%s (%d)", s->trk[i].name, s->trk[i].nlooks);
     } else if (op == PL_CHOOSE && i >= 0 && i < count_of(s, w)) {
         if (w == kKey || w == kLook) set_key(s, i);
         else if (w == kLink) set_link(s, i - 1);
         else if (w == kPage) { s->page = i; faders_show(s); }
-        else if (w == kPort) { s->port = i; memcpy(s->port_name, s->ports[i], 128); set_stepper(s, kPort, i, s->nports); }
+        else if (w == kPort) { s->o.port = i; memcpy(s->o.port_name, s->o.ports[i], 128); set_stepper(s, kPort, i, s->o.nports); }
         else if (w == kProj) open_proj(s, i);
         else { s->cur_trk = i - 1; step_list(s, kTrack, 1); }
     }
@@ -1079,13 +845,12 @@ static AEffect *make(audioMasterCallback master) {
     s->oct = 4;   /* the piano: C3 (48) to B4 */
     s->key = 60;   /* C3 */
     s->cur_proj = s->cur_trk = -1;
-    snprintf(s->port_name, sizeof s->port_name, "Auto");
+    snprintf(s->o.port_name, sizeof s->o.port_name, "Auto");
     snprintf(s->istat, sizeof s->istat, "Import looks from a thinkin project (.thinkin) on a drive");
     snprintf(s->status, sizeof s->status, "Starting");
     snprintf(s->sent[0], sizeof s->sent[0], "1-8:");
     snprintf(s->sent[1], sizeof s->sent[1], "9-16:");
-    find_log(s);
-    scan_ports(s);
+    dmx_out_init(&s->o);
     s->norm[kKey] = (float)s->key / (NKEYS - 1);
     s->norm[kPort] = 0;
     memset((void *)s->automate, 0, sizeof s->automate);

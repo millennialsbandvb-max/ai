@@ -1,0 +1,9 @@
+{
+  "name": "Light Show",
+  "vendor": "Other Things",
+  "uid": "LSHW",
+  "version": 1000,
+  "so": "Light-Show.so",
+  "params": "params.json",
+  "layout": "layout.conf"
+}

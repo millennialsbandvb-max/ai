@@ -96,6 +96,7 @@ int main(int argc, char **argv) {
     char dev[600], sys[600];
     snprintf(dev, sizeof dev, "%s/dev", argv[2]); snprintf(sys, sizeof sys, "%s/sys", argv[2]);
     setenv("DMX_DEV", dev, 1); setenv("DMX_SYSFS", sys, 1); setenv("DMX_LOG", argv[2], 1);
+    { char bus[700]; snprintf(bus, sizeof bus, "%s/bus", argv[2]); setenv("DMX_SHM", bus, 1); }   /* (the shared DMX bus) */
 
     fx = load(argv[1]);
     fx->setParameter(fx, param("Box"), 0.5f);   /* USB Pro (a file can't answer the Auto question) */
@@ -256,7 +257,7 @@ int main(int argc, char **argv) {
     note(1, 60, 127); usleep(300000);
     CHECK(last_packet(1, ch) && ch[0] == 255 && ch[2] == 40, "Open DMX frame: %d %d", ch[0], ch[2]);
     /* Off */
-    for (int k = 0; k < 8; k++) { disp("Port", t); if (!strcmp(t, "Off")) break; press("Port >"); }
+    for (int k = 0; k < 8; k++) { disp("Port", t); if (!strcmp(t, "Off")) break; press("Port <"); }   /* (backwards: never through ttyACM0) */
     usleep(300000);
     disp("Status", t); CHECK(!strcmp(t, "Output off"), "off: %s", t);
     fx->dispatcher(fx, effClose, 0, 0, NULL, 0);

@@ -60,7 +60,7 @@ echo "== TONE3000 (browse and download TONE3000 captures on the MPC)"
 (cd "$REPO/t3k-mpc" && ./build.sh arm >/dev/null && ./build.sh skin >/dev/null 2>&1 && ./build.sh bundle >/dev/null)
 echo "== MPC DJ (bigdoodah/mpc-dj v1.1.0, GPL-2.0, ported to 32-bit: mpcdj-mpc/)"
 (cd "$REPO/mpcdj-mpc" && rm -rf build/src && ./build.sh arm >/dev/null && ./build.sh skin >/dev/null 2>&1 && ./build.sh bundle >/dev/null)
-echo "== thinkin DMX (thinkin's DMX lighting as an instrument: dmx-mpc/)"
+echo "== thinkin DMX + Light Show (DMX lighting: dmx-mpc/)"
 (cd "$REPO/dmx-mpc" && ./build.sh arm >/dev/null 2>&1 && ./build.sh skin >/dev/null 2>&1 && ./build.sh bundle >/dev/null)
 echo "== Pitch to MIDI (a track's audio to MIDI notes: p2m-mpc/)"
 (cd "$REPO/p2m-mpc" && ./build.sh arm >/dev/null 2>&1 && ./build.sh skin >/dev/null 2>&1 && ./build.sh bundle >/dev/null)
