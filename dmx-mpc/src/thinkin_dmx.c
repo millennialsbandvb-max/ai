@@ -41,7 +41,7 @@ enum {
     kStatus, kKey, kKeyPrev, kKeyNext, kLearn, kShow, kStore, kAdd, kClear, kInfo1, kInfo2,
     kPage, kPagePrev, kPageNext, kRelease, kFad0, kFc0 = kFad0 + NFAD, kFv0 = kFc0 + NFAD,
     kPort = kFv0 + NFAD, kPortPrev, kPortNext, kBox, kSent1, kSent2,
-    kProj, kProjPrev, kProjNext, kTrack, kTrackPrev, kTrackNext, kImport, kIStat, kLink, kLinkPrev, kLinkNext, kLen, kFade, kLook, kLookPrev, kLookNext, kOct, kOctPrev, kOctNext, kAddPlay, kPInfo, kPiano0, kNumParams = kPiano0 + 24
+    kProj, kProjPrev, kProjNext, kTrack, kTrackPrev, kTrackNext, kImport, kIStat, kLink, kLinkPrev, kLinkNext, kLen, kFade, kLook, kLookPrev, kLookNext, kOct, kOctPrev, kOctNext, kAddPlay, kPInfo, kSave, kPiano0, kNumParams = kPiano0 + 24
 };
 #define RO(k, n) PRESET(k, n)   /* a read-only text (the page's readouts) */
 static ParamDef P[kNumParams] = {
@@ -56,7 +56,7 @@ static ParamDef P[kNumParams] = {
     [kBox] = OPT("box", "Box", BOXES, 0), [kSent1] = RO("sent1", "Out 1-8"), [kSent2] = RO("sent2", "Out 9-16"),
     [kProj] = PRESET("proj", "Project"), [kProjPrev] = BUTTON("proj_prev", "Project <"), [kProjNext] = BUTTON("proj_next", "Project >"),
     [kTrack] = PRESET("track", "DMX Track"), [kTrackPrev] = BUTTON("track_prev", "DMX Track <"),
-    [kTrackNext] = BUTTON("track_next", "DMX Track >"), [kImport] = BUTTON("import", "Import Looks"), [kIStat] = RO("istat", "Import"),
+    [kTrackNext] = BUTTON("track_next", "DMX Track >"), [kImport] = BUTTON("import", "Load Looks"), [kSave] = BUTTON("save", "Save to Drive"), [kIStat] = RO("istat", "Import"),
     [kLink] = PRESET("link", "Same As"), [kLinkPrev] = BUTTON("link_prev", "Same As <"), [kLinkNext] = BUTTON("link_next", "Same As >"),
     [kLen] = LIN("len", "Length", 0, 1, 0, ""), [kFade] = LIN("fade", "Fade", 0, 1, 0, ""),
     [kLook] = PRESET("look", "Look"), [kLookPrev] = BUTTON("look_prev", "Look <"), [kLookNext] = BUTTON("look_next", "Look >"),
@@ -586,6 +586,11 @@ static void do_import(Plugin *s) {   /* (mu held) thinkin's readTrackFields for 
         long note = jp_num(&s->doc, jp_get(&s->doc, gv, "note"));
         note = note < 0 ? 0 : note > 127 ? 127 : note;
         Look *g = &s->looks[note];
+        /* (ours, from Save to Drive; thinkin ignores them) a key on another key's look; Length / Fade */
+        const int lk = jp_get(&s->doc, gv, "mpcLinkedTo");
+        if (lk >= 0) { const long to = jp_num(&s->doc, lk); if (to >= 0 && to < NKEYS && to != note) { s->link[note] = (int)to; got++; continue; } }
+        { char f[32]; jp_str(&s->doc, jp_get(&s->doc, gv, "mpcLen"), f, sizeof f); g->len = clampf(strtof(f, NULL), 0, 60);
+          jp_str(&s->doc, jp_get(&s->doc, gv, "mpcFade"), f, sizeof f); g->fade = clampf(strtof(f, NULL), 0, 60); }
         jp_str(&s->doc, jp_get(&s->doc, gv, "name"), g->name, sizeof g->name);
         g->n = 0;
         const int vals = jp_get(&s->doc, gv, "values");
@@ -600,9 +605,76 @@ static void do_import(Plugin *s) {   /* (mu held) thinkin's readTrackFields for 
         }
         got++;
     }
-    snprintf(s->istat, sizeof s->istat, "Imported %d look%s from %s / %s", got, got == 1 ? "" : "s", base_name(s->proj[s->cur_proj]), t->name);
+    snprintf(s->istat, sizeof s->istat, "Loaded %d key%s from %s / %s", got, got == 1 ? "" : "s", base_name(s->proj[s->cur_proj]), t->name);
     text_changed(s, kIStat);
-    look_text(s);
+    set_key(s, s->key);
+}
+
+/* Save to Drive: the looks as a thinkin project (a DMX track with dmxGroups, so thinkin on the PC opens it too) in
+ * "<first USB drive>/thinkin DMX/MPC Looks NNN.thinkin"; a key on another key's look is written with that look's
+ * values plus "mpcLinkedTo" (ours), Length / Fade as "mpcLen" / "mpcFade" (ours). Loaded back with Load. */
+static void json_str(FILE *f, const char *t) {
+    fputc('"', f);
+    for (; *t; t++) { if (*t == '"' || *t == '\\') fputc('\\', f); if ((unsigned char)*t >= 32) fputc(*t, f); }
+    fputc('"', f);
+}
+static void do_save(Plugin *s) {   /* (mu held) */
+    char dir[300] = "";
+    const char *env = getenv("DMX_SAVE_DIR");   /* (tests) */
+    if (env) snprintf(dir, sizeof dir, "%s", env);
+    else {
+        DIR *d = opendir("/media");
+        struct dirent *e;
+        while (d && (e = readdir(d))) {
+            if (e->d_name[0] == '.') continue;
+            char p[300];
+            snprintf(p, sizeof p, "/media/%.200s", e->d_name);
+            if (access(p, W_OK) == 0) { snprintf(dir, sizeof dir, "%s", p); break; }
+        }
+        if (d) closedir(d);
+        if (!dir[0]) { snprintf(s->istat, sizeof s->istat, "No USB drive found: plug one in to save"); text_changed(s, kIStat); return; }
+    }
+    char folder[340], path[400], name[64];
+    snprintf(folder, sizeof folder, "%s/thinkin DMX", dir);
+    mkdir(folder, 0755);
+    int num = 1;
+    for (; num < 1000; num++) {
+        snprintf(name, sizeof name, "MPC Looks %03d", num);
+        snprintf(path, sizeof path, "%s/%s.thinkin", folder, name);
+        if (access(path, F_OK) != 0) break;
+    }
+    char tmp[420];
+    snprintf(tmp, sizeof tmp, "%s.part", path);
+    FILE *f = fopen(tmp, "w");
+    if (!f) { snprintf(s->istat, sizeof s->istat, "Could not save to %s", dir); text_changed(s, kIStat); return; }
+    fprintf(f, "{\"format\": \"thinkin-project\", \"version\": 1, \"name\": ");
+    json_str(f, name);
+    fprintf(f, ", \"tracks\": [{\"id\": \"mpc-dmx\", \"type\": \"dmx\", \"name\": \"MPC Looks\", \"dmxUniverse\": 1, \"dmxGroups\": [");
+    int first = 1, keys = 0;
+    for (int k = 0; k < NKEYS; k++) {
+        const int t = resolve(s, k);
+        const Look *g = &s->looks[t];
+        if (t == k && !g->n && !g->name[0] && g->len <= 0 && g->fade <= 0) continue;
+        fprintf(f, "%s\n  {\"note\": %d, \"name\": ", first ? "" : ",", k);
+        json_str(f, g->name);
+        fprintf(f, ", \"values\": [");
+        for (int j = 0; j < g->n; j++) fprintf(f, "%s[%d, %d]", j ? ", " : "", g->ch[j], g->v[j]);
+        fprintf(f, "]");
+        if (t != k) fprintf(f, ", \"mpcLinkedTo\": %d", t);
+        else fprintf(f, ", \"mpcLen\": %.3f, \"mpcFade\": %.3f", g->len, g->fade);
+        fprintf(f, "}");
+        first = 0; keys++;
+    }
+    fprintf(f, "\n]}], \"auxes\": []}\n");
+    const int ok = fflush(f) == 0 && fsync(fileno(f)) == 0;
+    fclose(f);
+    if (!ok || rename(tmp, path) != 0) { unlink(tmp); snprintf(s->istat, sizeof s->istat, "Could not save to %s", dir); text_changed(s, kIStat); return; }
+    sync();
+    snprintf(s->istat, sizeof s->istat, "Saved %d key%s as %s.thinkin", keys, keys == 1 ? "" : "s", name);
+    text_changed(s, kIStat);
+    s->proj_at = 0;   /* (the list picks it up) */
+    scan_proj(s);
+    for (int i = 0; i < s->nproj; i++) if (!strcmp(s->proj[i], path)) { s->cur_proj = i; set_stepper(s, kProj, i, s->nproj); }
 }
 
 /* ---- looks from the faders (thinkin's Store Faders / Add Faders) --------------------------------------------- */
@@ -712,6 +784,7 @@ static void setParameter(AEffect *e, int32_t i, float v) {
     case kFade: s->norm[i] = v; s->looks[resolve(s, s->key)].fade = fade_secs(v); s->update_display = 1; break;
     case kRelease: if (v > 0.5f) { for (int c = 0; c < NCH; c++) s->live[c] = -1; faders_show(s); } s->norm[i] = 0; break;
     case kImport: if (v > 0.5f) do_import(s); s->norm[i] = 0; break;
+    case kSave: if (v > 0.5f) do_save(s); s->norm[i] = 0; break;
     default:
         s->norm[i] = snap(&P[i], v, s->norm[i]);
         s->update_display = 1;

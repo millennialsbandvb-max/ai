@@ -554,7 +554,9 @@ static void cal_tap(int x, int y) {   /* a finished tap on the real screen durin
 #define NO_BUTTONS CONF_DIR "/no-buttons"
 #define LAUNCHES CONF_DIR "/launches"
 static const char *const BTN_NAMES[] = {"menu", "main", "mix", "mute", "rec", "overdub", "stop", "play", "playstart",
-                                       "shift", "undo"};
+                                       "shift", "undo", "wheelup", "wheeldown"};
+/* the data wheel: one click of the big knob is one message (no release); learned from a turn, sent once a press */
+static int btn_is_wheel(int i) { return !strncmp(BTN_NAMES[i], "wheel", 5); }
 #define NBTN (int)(sizeof BTN_NAMES / sizeof *BTN_NAMES)
 static struct { int set; uint8_t on[3], off[3]; } btn[NBTN];
 static int seq_fd = -1, seq_me = -1, seq_port = -1;
@@ -669,6 +671,7 @@ static void btn_press(const char *name, int down) {
         broadcast_text("{\"type\":\"btn\",\"error\":\"MPC's button input isn't available (details: /log)\"}");
         return;
     }
+    if (btn_is_wheel(i) && !down) return;   /* (a click has no release) */
     if (seq_send(down ? btn[i].on : btn[i].off, virt)) LOG("buttons: sending %s failed: %s", name, strerror(errno));
 }
 
@@ -903,6 +906,12 @@ static void seq_read(void) {   /* the controller's messages, while learning */
         if (screc.idx >= 0) { sc_add(0, m[0], m[1], m[2]); continue; }
         LOG("learn: controller sent %02x %02x %02x", m[0], m[1], m[2]);
         const int i = learn.idx;
+        if (!learn.have_on && btn_is_wheel(i)) {   /* a wheel click: its first message is all there is */
+            if (!press) continue;
+            memcpy(btn[i].on, m, 3); memcpy(btn[i].off, m, 3);
+            learn_done();
+            return;
+        }
         if (!learn.have_on) {
             if (!press) continue;
             memcpy(btn[i].on, m, 3);

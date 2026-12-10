@@ -84,6 +84,7 @@ int main(int argc, char **argv) {
     char root[600];
     snprintf(root, sizeof root, "%s/projects", argv[2]);
     setenv("DMX_PROJECTS", root, 1);
+    setenv("DMX_SAVE_DIR", root, 1);   /* (Save to Drive writes where Load looks) */
     setenv("DMX_PORT", port, 1);
     fclose(fopen(port, "w"));
     /* a /dev with the MPC's own ACM device and an Enttec (FTDI) one, and their sysfs */
@@ -109,8 +110,8 @@ int main(int argc, char **argv) {
     press("Project >");
     disp("Project", t); CHECK(!strcmp(t, "Gig.thinkin"), "project: %s", t);
     disp("DMX Track", t); CHECK(!strcmp(t, "Stage Lights"), "first DMX track: %s", t);
-    press("Import Looks");
-    disp("Import", t); CHECK(strstr(t, "Imported 2 looks") != NULL, "%s", t);
+    press("Load Looks");
+    disp("Import", t); CHECK(strstr(t, "Loaded 2 keys") != NULL, "%s", t);
     disp("Key", t); CHECK(!strcmp(t, "C4 (60)  Red wash"), "key: %s", t);
     disp("Look Values", t); CHECK(!strcmp(t, "1=255 2=0 3=40"), "look values: %s", t);
 
@@ -228,6 +229,19 @@ int main(int argc, char **argv) {
     disp("Port", t); CHECK(!strncmp(t, port, 72), "restored port");
     press("Key <");
     disp("Look Values", t); CHECK(!strcmp(t, "20=200"), "restored look: %s", t);
+    /* Save to Drive, then Load in a fresh plugin */
+    press("Save to Drive");
+    disp("Import", t); CHECK(strstr(t, "Saved") && strstr(t, "MPC Looks 001.thinkin"), "%s", t);
+    { AEffect *keep = fx; fx = load(argv[1]);
+      for (int k = 0; k < 8; k++) { disp("Project", t); if (!strcmp(t, "MPC Looks 001.thinkin")) break; press("Project >"); }
+      disp("Project", t); CHECK(!strcmp(t, "MPC Looks 001.thinkin"), "the saved file is listed: %s", t);
+      press("Load Looks");
+      disp("Import", t); CHECK(strstr(t, "Loaded") != NULL, "%s", t);
+      for (int k = 0; k < 130; k++) { disp("Key", t); if (!strncmp(t, "D#4 (63)", 8)) break; press("Key >"); }
+      disp("Same As", t); CHECK(!strcmp(t, "Same as C4 (60)"), "link back from the file: %s", t);
+      disp("Length", t); CHECK(!strcmp(t, "1.22 s"), "length back from the file: %s", t);
+      disp("Look Values", t); CHECK(!strcmp(t, "1=255 2=0 3=40"), "values back: %s", t);
+      fx->dispatcher(fx, effClose, 0, 0, NULL, 0); fx = keep; }
     /* Open DMX */
     fx->setParameter(fx, param("Box"), 1);   /* Open DMX */
     fclose(fopen(port, "w"));
