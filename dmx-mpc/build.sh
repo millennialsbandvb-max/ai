@@ -31,7 +31,10 @@ test)
 skin)   # the parameter list comes from the plugin's own table
   gcc -O2 -DDMX_PARAMS -I"$REPO/vocal-mpc/src" -I"$REPO/nam-mpc/src" -Wno-unused-function -Wno-format-truncation "$HERE/src/thinkin_dmx.c" -lm -lpthread -o "$B/gen-params"
   "$B/gen-params" > "$HERE/page/params.json"
-  "$REPO/tools/build_pages.sh" "$B" "$B/skin" "$HERE/page/" ;;
+  "$REPO/tools/build_pages.sh" "$B" "$B/skin" "$HERE/page/"
+  # the presets that come with it: in the page folder (the plugin lists them under Load)
+  rm -rf "$B/presets" && python3 "$HERE/presets/make_presets.py" "$B/presets" >/dev/null
+  mkdir -p "$B/skin/$PAGE/Presets" && cp "$B/presets/thinkin DMX/"*.thinkin "$B/skin/$PAGE/Presets/" ;;
 bundle)
   [ -f "$B/thinkin-DMX.so" ] && [ -d "$B/skin" ] || { echo "run ./build.sh arm and ./build.sh skin first" >&2; exit 1; }
   arm-linux-gnueabihf-gcc -O2 -Wall -o "$B/vst-probe-arm" "$REPO/nam-mpc/firmware/vst-probe.c" -ldl

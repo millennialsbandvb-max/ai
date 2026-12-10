@@ -82,7 +82,8 @@ int main(int argc, char **argv) {
     char root[600];
     snprintf(root, sizeof root, "%s/projects", argv[2]);
     setenv("DMX_PROJECTS", root, 1);
-    setenv("DMX_SAVE_DIR", root, 1);   /* (Save to Drive writes where Load looks) */
+    setenv("DMX_SAVE_DIR", root, 1);
+    { char pre[700]; snprintf(pre, sizeof pre, "%s/presets-none", argv[2]); setenv("DMX_PRESETS", pre, 1); }   /* (Save to Drive writes where Load looks) */
     setenv("DMX_PORT", port, 1);
     fclose(fopen(port, "w"));
     /* a /dev with the MPC's own ACM device and an Enttec (FTDI) one, and their sysfs */

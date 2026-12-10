@@ -558,6 +558,9 @@ static void scan_proj(Plugin *s) {   /* (mu held) */
     const char *root = getenv("DMX_PROJECTS");   /* (tests) */
     if (root) find_proj(s, root, 0);
     else { find_proj(s, "/media", 0); find_proj(s, "/sdcard", 1); find_proj(s, "/data/other-things/dmx", 1); }
+    /* the presets that come with the firmware (in the plugin's page folder; build.sh skin makes them) */
+    const char *pre = getenv("DMX_PRESETS");
+    find_proj(s, pre ? pre : "/usr/share/Akai/Content/Synths/Other Things - VST - thinkin DMX/Presets", 4);
     for (int a = 0; a < s->nproj; a++) for (int b = a + 1; b < s->nproj; b++)
         if (strcasecmp(strrchr(s->proj[b], '/'), strrchr(s->proj[a], '/')) < 0) { char t[256]; memcpy(t, s->proj[a], 256); memcpy(s->proj[a], s->proj[b], 256); memcpy(s->proj[b], t, 256); }
     s->cur_proj = -1;
