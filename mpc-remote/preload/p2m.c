@@ -1,8 +1,9 @@
-/* p2m.c (in mpc-buttons.so): the "Pitch to MIDI" MIDI input. The Pitch to MIDI plugin (p2m-mpc/) runs inside MPC and
- * turns a track's audio into notes; MPC passes no MIDI out of plugins, so this gives MPC a MIDI device of its own
- * (an ALSA sequencer client "Pitch to MIDI" with one readable port, created the first time MPC lists its MIDI devices,
- * so it's there from the start) and the plugin sends through mpc_p2m_send, found as a weak symbol. A MIDI track whose
- * input is "Pitch to MIDI" (or All) then plays / records those notes.
+/* p2m.c (in mpc-buttons.so): the "Other Things MIDI" MIDI input (it was "Pitch to MIDI" while our Pitch to MIDI plugin,
+ * p2m-mpc/, was in the firmware; MPC 3.11 has its own, so ours went and the input was renamed, Dec 2026). MPC passes
+ * no MIDI out of plugins, so this gives MPC a MIDI device of its own (an ALSA sequencer client with one readable port,
+ * created the first time MPC lists its MIDI devices, so it's there from the start) and our plugins send through
+ * mpc_p2m_send, found as a weak symbol (thinkin DMX's Hue CC Knob). A track whose MIDI input is "Other Things MIDI"
+ * (or All) then plays / records what they send.
  * No alsa headers here: the parts of alsa-lib are looked up at run time and the event is the sequencer's fixed
  * 28-byte layout (the kernel ABI). */
 #define _GNU_SOURCE
@@ -46,9 +47,9 @@ void p2m_ensure(void) {
         *(void **)&s_client_id = dlsym(RTLD_DEFAULT, "snd_seq_client_id");
         if (s_open && s_set_name && s_port && s_out && s_client_id &&
             s_open(&seq, "default", 1 /* SND_SEQ_OPEN_OUTPUT */, 1 /* SND_SEQ_NONBLOCK */) >= 0) {
-            s_set_name(seq, "Pitch to MIDI");
+            s_set_name(seq, "Other Things MIDI");
             /* readable + subscribable; a generic MIDI port that looks like hardware (some hosts list only those) */
-            port = s_port(seq, "Pitch to MIDI", 0x01 | 0x20, (1u << 1) | (1u << 16) | (1u << 19));
+            port = s_port(seq, "Other Things MIDI", 0x01 | 0x20, (1u << 1) | (1u << 16) | (1u << 19));
         }
         __atomic_store_n(&tried, 1, __ATOMIC_RELEASE);
     }

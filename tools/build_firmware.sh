@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build the complete MPC Live II firmware from the user's Hakai image, in one go:
-#   tools/build_firmware.sh <Hakai MPC-<version>-Gen1-update.img> <output dir>
+# Build the complete MPC Live II firmware from the user's Hakai image, or Akai's own 3.10.1+ image (the AZ01 container,
+# e.g. MPC-3.11.0-Gen1-update.img: the version comes from its file name), in one go:
+#   tools/build_firmware.sh <MPC-<version>-Gen1-update.img> <output dir>
 # The result is named after the image's MPC OS version: MPC-<version>-Gen1-update.img (+ .part1 to .part7).
 # Builds every plugin for ARM (NAM, SFZ, Duo FX, Tri Chorus, the vocal ones, Ambient Lab, Quad Rig, Ergo EUB, the EQs, MPC Browser) with their touchscreen pages, the browser remote,
 # puts them into the image with nam-mpc/firmware/patch_image.sh, and splits the result into 7 pieces under 30 MiB
@@ -12,7 +13,13 @@ IN="$(realpath "$1")"
 OUT="$(mkdir -p "$2" && realpath "$2")"
 W="$OUT/work"
 mkdir -p "$W"
-VER="$(python3 "$REPO/nam-mpc/firmware/mpcfit.py" info "$IN" | sed -n 's/^\/:inmusic,version *//p')"
+if [ "$(head -c 4 "$IN")" = AZ01 ]; then
+  AZ01=1
+  VER="$(basename "$IN" | sed -n 's/^MPC-\([0-9][0-9.]*[0-9]\)-Gen1.*/\1/p')"
+else
+  AZ01=
+  VER="$(python3 "$REPO/nam-mpc/firmware/mpcfit.py" info "$IN" | sed -n 's/^\/:inmusic,version *//p')"
+fi
 [ -n "$VER" ] || { echo "can't read the image's MPC OS version" >&2; exit 1; }
 IMG="MPC-$VER-Gen1-update.img"
 # a sysroot unpacked from another image would test the plugins against the wrong libraries
@@ -22,7 +29,8 @@ IMG="MPC-$VER-Gen1-update.img"
 # qemu exactly as on the MPC.
 if [ ! -f "$W/sysroot/usr/lib/ld-linux-armhf.so.3" ]; then
   echo "== unpacking the image's libraries"
-  python3 "$REPO/nam-mpc/firmware/mpcfit.py" extract "$IN" "$W/rootfs.xz"
+  if [ -n "$AZ01" ]; then python3 -I "$REPO/nam-mpc/firmware/az01img.py" extract "$IN" "$W/rootfs.xz" >/dev/null
+  else python3 "$REPO/nam-mpc/firmware/mpcfit.py" extract "$IN" "$W/rootfs.xz"; fi
   xz -dc "$W/rootfs.xz" > "$W/rootfs.ext4" && rm "$W/rootfs.xz"
   rm -rf "$W/sysroot" && mkdir -p "$W/sysroot"
   debugfs -R "rdump /usr $W/sysroot" "$W/rootfs.ext4" >/dev/null 2>&1
@@ -62,8 +70,7 @@ echo "== MPC DJ (bigdoodah/mpc-dj v1.1.0, GPL-2.0, ported to 32-bit: mpcdj-mpc/)
 (cd "$REPO/mpcdj-mpc" && rm -rf build/src && ./build.sh arm >/dev/null && ./build.sh skin >/dev/null 2>&1 && ./build.sh bundle >/dev/null)
 echo "== thinkin DMX + Light Show (DMX lighting: dmx-mpc/)"
 (cd "$REPO/dmx-mpc" && ./build.sh arm >/dev/null 2>&1 && ./build.sh skin >/dev/null 2>&1 && ./build.sh bundle >/dev/null)
-echo "== Pitch to MIDI (a track's audio to MIDI notes: p2m-mpc/)"
-(cd "$REPO/p2m-mpc" && ./build.sh arm >/dev/null 2>&1 && ./build.sh skin >/dev/null 2>&1 && ./build.sh bundle >/dev/null)
+# (Pitch to MIDI, p2m-mpc/, left the firmware in Dec 2026: MPC 3.11 has its own; the boot script drops its entry)
 echo "== MPC Browser (the browser's page on the MPC's screen)"
 (cd "$REPO/browser-mpc" && ./build.sh bundle >/dev/null 2>&1)
 echo "== browser remote"
@@ -73,7 +80,7 @@ echo "== one bundle of everything"
 rm -rf "$W/extra" && mkdir -p "$W/extra"
 for b in sfizz-mpc/build/bundle duofx-mpc/build/bundle \
          trichorus-mpc/build/bundle vocal-mpc/build/bundle ambient-mpc/build/bundle quadrig-mpc/build/bundle ergo-mpc/build/bundle enzo-mpc/build/bundle chroma-mpc/build/bundle \
-         eq-mpc/build/bundle t3k-mpc/build/bundle mpcdj-mpc/build/bundle dmx-mpc/build/bundle p2m-mpc/build/bundle browser-mpc/build/bundle \
+         eq-mpc/build/bundle t3k-mpc/build/bundle mpcdj-mpc/build/bundle dmx-mpc/build/bundle browser-mpc/build/bundle \
          mpc-remote/server/build/bundle; do
   cp -a "$REPO/$b/." "$W/extra/"
 done
@@ -85,7 +92,7 @@ python3 "$REPO/tools/card_packages.py" "$W/extra" "$REPO/nam-mpc/build/NAM-MPC.s
 
 echo "== the image"
 rm -f "$OUT/$IMG"
-EXTRA="$W/extra" "$REPO/nam-mpc/firmware/patch_image.sh" "$IN" "$OUT/$IMG" | grep -E 'root filesystem OK|wrote'
+EXTRA="$W/extra" AZ01_SYSROOT="$W/sysroot" "$REPO/nam-mpc/firmware/patch_image.sh" "$IN" "$OUT/$IMG" | grep -E 'root filesystem OK|wrote|MPC:|verify'
 
 echo "== 7 pieces"
 rm -f "$OUT"/MPC-*-Gen1-update.img.part*

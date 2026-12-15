@@ -27,7 +27,7 @@
 #include "vocal_core.h"
 #include "dmx_out.h"
 
-/* our MPC add-on's MIDI port ("Pitch to MIDI", mpc-remote/preload/p2m.c): the Hue CC Knob sends CC 1 out of it, so a
+/* our MPC add-on's MIDI port ("Other Things MIDI", mpc-remote/preload/p2m.c): the Hue CC Knob sends CC 1 out of it, so a
  * track whose MIDI input is that port records the hue moves as MIDI (absent: the knob just sets the Hue) */
 extern int mpc_p2m_send(const unsigned char *m, int len) __attribute__((weak, visibility("default")));
 #include "../../t3k-mpc/src/t3k_json.h"

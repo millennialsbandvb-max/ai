@@ -255,7 +255,7 @@ int snd_seq_query_next_client(snd_seq_t *seq, snd_seq_client_info_t *info) {
     if (!real) real = (int (*)(snd_seq_t *, snd_seq_client_info_t *))dlsym(RTLD_NEXT, "snd_seq_query_next_client");
     if (!real) return -38;
     int r;
-    if (alsa_ok()) p2m_ensure();   /* (p2m.c: the "Pitch to MIDI" input, made before MPC's first look at its devices) */
+    if (alsa_ok()) p2m_ensure();   /* (p2m.c: the "Other Things MIDI" input, made before MPC's first look at its devices) */
     if (virt_client < 0 && !alsa_ok()) return real(seq, info);
     while ((r = real(seq, info)) >= 0) {
         const int c = p_snd_seq_client_info_get_client(info);

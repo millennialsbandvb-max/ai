@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Make a USB-update firmware image that installs NAM MPC, from an MPC OS Gen1 update image (Akai's own, or a mod
-# such as Hakai built on it) in the device-tree format, e.g. MPC-3.9.1-Gen1-update.img.
+# such as Hakai built on it): the device-tree format (3.9 / 3.10.0, e.g. MPC-3.9.1-Gen1-update.img) or the "AZ01"
+# container of 3.10.1 and later (e.g. Akai's MPC-3.11.0-Gen1-update.img; az01img.py). Where the root filesystem
+# hasn't room for everything (Akai's 3.11 has ~21 MB free) and MPC isn't UPX-packed, MPC is packed with upx -9, as
+# MPC 3.10's was (3.11 ships it unpacked, 119 MB -> 54 MB); upx -d of the packed copy must give back the original.
 #   patch_image.sh <MPC update .img> <output .img>
 #   patch_image.sh --rootfs <rootfs.ext4>          only add NAM MPC to an extracted root filesystem (for tests)
 # Env: BUILD (nam-mpc/build: NAM-MPC.so and skin/ from build.sh); EXTRA: optional folder of more plugins to build in,
@@ -67,6 +70,25 @@ check_rootfs() {
   rm -rf "$tmp"
 }
 
+# MPC UPX-packed (as 3.10's was) to make room: the packed copy must unpack to the original byte for byte
+pack_mpc() {
+  local tmp; tmp="$(mktemp -d)"
+  dbg "dump /usr/bin/MPC $tmp/MPC" >/dev/null
+  if upx -q -t "$tmp/MPC" >/dev/null 2>&1; then rm -rf "$tmp"; return; fi   # (already packed)
+  echo "== packing MPC with upx -9 to make room (as MPC 3.10's was)"
+  command -v upx >/dev/null || die "upx needed to make room"
+  upx -q -9 -o "$tmp/MPC.upx" "$tmp/MPC" >/dev/null || die "upx failed"
+  upx -q -t "$tmp/MPC.upx" >/dev/null || die "the packed MPC doesn't test"
+  cp "$tmp/MPC.upx" "$tmp/back" && upx -q -d "$tmp/back" >/dev/null && cmp -s "$tmp/back" "$tmp/MPC" || die "the packed MPC doesn't unpack to the original"
+  printf 'rm /usr/bin/MPC\nwrite "%s" /usr/bin/MPC\nsif /usr/bin/MPC uid 0\nsif /usr/bin/MPC gid 0\nsif /usr/bin/MPC mode 0100755\n' "$tmp/MPC.upx" |
+    debugfs -w -f - "$ROOTFS" > "$tmp/log" 2>&1
+  dbg "dump /usr/bin/MPC $tmp/check" >/dev/null
+  cmp -s "$tmp/check" "$tmp/MPC.upx" || die "the packed MPC read back differs"
+  grep -q 'Mode:  0755' <<<"$(dbg "stat /usr/bin/MPC")" || die "MPC isn't executable after packing"
+  echo "MPC: $(stat -c %s "$tmp/MPC") -> $(stat -c %s "$tmp/MPC.upx") bytes"
+  rm -rf "$tmp"
+}
+
 inject() {
   [ -f "$SO" ] || die "$SO missing: run build.sh first"
   [ -f "$SKIN/Plugin Skins/TUI.json" ] || die "$SKIN missing: run build.sh skin first"
@@ -86,6 +108,7 @@ inject() {
     echo "extra plugins: $(cd "$EXTRA/plugins" && ls | tr '\n' ' ')"
   fi
   echo "free space: $free bytes, NAM MPC needs about $need"
+  if [ "$free" -le $((need + 25165824)) ]; then pack_mpc; free=$(dbg stats | awk -F: '/^Free blocks:/ {f=$2} /^Block size:/ {b=$2} END {print f*b}'); echo "free space now: $free bytes"; fi
   # (keep 24 MB free after adding everything: it used to be "twice what we add", our own margin, which Schéma Light's
   # 14 MB no longer fitted)
   [ "$free" -gt $((need + 25165824)) ] || die "not enough free space in the root filesystem"
@@ -204,6 +227,35 @@ fi
 
 [ $# = 2 ] || die "usage: $0 <MPC update .img> <output .img>"
 IN="$1"; OUT="$2"
+if [ "$(head -c 4 "$IN")" = AZ01 ]; then   # 3.10.1 and later: the AZ01 container
+  AZ="python3 -I $HERE/az01img.py"
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/nam-fw.XXXXXX")"
+  trap 'rm -rf "$WORK"' EXIT
+  echo "== input image (AZ01)"
+  $AZ info "$IN"
+  $AZ info "$IN" | grep -q "sha1 check   ok" || die "the input image's checksum is wrong"
+  echo "== unpacking the root filesystem"
+  $AZ extract "$IN" "$WORK/rootfs.xz"
+  grep -q 'CRC32' <<<"$(xz -lvv "$WORK/rootfs.xz")" || die "unexpected xz check type"
+  xz -dc "$WORK/rootfs.xz" > "$WORK/rootfs.ext4"
+  rm "$WORK/rootfs.xz"
+  ROOTFS="$WORK/rootfs.ext4"
+  inject
+  echo "== building the new image (xz -6, CRC32, 24 MiB blocks: Akai's settings)"
+  xz -6 -T0 --check=crc32 --block-size=25165824 -c "$ROOTFS" > "$WORK/new.xz"
+  xz -dc "$WORK/new.xz" | cmp -s - "$ROOTFS" || die "the new rootfs doesn't decompress to the patched filesystem"
+  $AZ build "$IN" "$WORK/new.xz" "$OUT"
+  echo "== checking the new image"
+  $AZ info "$OUT" | grep -q "sha1 check   ok" || die "the new image's checksum is wrong"
+  diff <($AZ info "$IN" | grep -vE '^(length|hash|sha1 check)') <($AZ info "$OUT" | grep -vE '^(length|hash|sha1 check)') ||
+    die "the new image's header differs from the input's beyond the rootfs"
+  if [ -n "${AZ01_SYSROOT:-}" ] && [ -x "$AZ01_SYSROOT/bin/az01-image" ]; then   # Akai's own checker, under qemu
+    qemu-arm -L "$AZ01_SYSROOT" "$AZ01_SYSROOT/bin/az01-image" --verify "$OUT" || die "az01-image --verify failed"
+  fi
+  echo "new image: $OUT"
+  sha256sum "$OUT"
+  exit 0
+fi
 FIT="python3 $HERE/mpcfit.py"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/nam-fw.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
