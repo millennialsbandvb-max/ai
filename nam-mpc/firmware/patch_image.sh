@@ -77,6 +77,7 @@ pack_mpc() {
   if upx -q -t "$tmp/MPC" >/dev/null 2>&1; then rm -rf "$tmp"; return; fi   # (already packed)
   echo "== packing MPC with upx -9 to make room (as MPC 3.10's was)"
   command -v upx >/dev/null || die "upx needed to make room"
+  chmod 755 "$tmp/MPC"   # (debugfs dumps without the mode)
   upx -q -9 -o "$tmp/MPC.upx" "$tmp/MPC" >/dev/null || die "upx failed"
   upx -q -t "$tmp/MPC.upx" >/dev/null || die "the packed MPC doesn't test"
   cp "$tmp/MPC.upx" "$tmp/back" && upx -q -d "$tmp/back" >/dev/null && cmp -s "$tmp/back" "$tmp/MPC" || die "the packed MPC doesn't unpack to the original"
@@ -242,15 +243,27 @@ if [ "$(head -c 4 "$IN")" = AZ01 ]; then   # 3.10.1 and later: the AZ01 containe
   ROOTFS="$WORK/rootfs.ext4"
   inject
   echo "== building the new image (xz -6, CRC32, 24 MiB blocks: Akai's settings)"
-  xz -6 -T0 --check=crc32 --block-size=25165824 -c "$ROOTFS" > "$WORK/new.xz"
+  # Akai's az01-image takes the rootfs only if its compressed length is a multiple of 8 (Dec 2026, 3.11: found by
+  # trying; 4 bytes over is "invalid image: file corrupt"): if it isn't, a small filler file changes and it's packed again
+  for try in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    xz -6 -T0 --check=crc32 --block-size=25165824 -c "$ROOTFS" > "$WORK/new.xz"
+    [ $(( $(stat -c %s "$WORK/new.xz") % 8 )) = 0 ] && break
+    [ "$try" = 12 ] && die "couldn't get the rootfs to a multiple of 8 bytes"
+    echo "(compressed length $(stat -c %s "$WORK/new.xz") isn't a multiple of 8: changing the filler, try $((try + 1)))"
+    head -c $((try * 37)) /dev/urandom > "$WORK/align"
+    { exists /usr/lib/nam-mpc/.align && echo "rm /usr/lib/nam-mpc/.align"; echo "write $WORK/align /usr/lib/nam-mpc/.align"; } | debugfs -w -f - "$ROOTFS" >/dev/null 2>&1
+    e2fsck -fn "$ROOTFS" >/dev/null || die "filesystem check failed after the filler"
+  done
   xz -dc "$WORK/new.xz" | cmp -s - "$ROOTFS" || die "the new rootfs doesn't decompress to the patched filesystem"
   $AZ build "$IN" "$WORK/new.xz" "$OUT"
   echo "== checking the new image"
   $AZ info "$OUT" | grep -q "sha1 check   ok" || die "the new image's checksum is wrong"
   diff <($AZ info "$IN" | grep -vE '^(length|hash|sha1 check)') <($AZ info "$OUT" | grep -vE '^(length|hash|sha1 check)') ||
     die "the new image's header differs from the input's beyond the rootfs"
-  if [ -n "${AZ01_SYSROOT:-}" ] && [ -x "$AZ01_SYSROOT/bin/az01-image" ]; then   # Akai's own checker, under qemu
-    qemu-arm -L "$AZ01_SYSROOT" "$AZ01_SYSROOT/bin/az01-image" --verify "$OUT" || die "az01-image --verify failed"
+  if [ -n "${AZ01_SYSROOT:-}" ]; then   # Akai's own checker, under qemu (the sysroot holds usr/ from the image)
+    ck="$AZ01_SYSROOT/usr/bin/az01-image"; [ -x "$ck" ] || ck="$AZ01_SYSROOT/bin/az01-image"
+    [ -x "$ck" ] || die "no az01-image in $AZ01_SYSROOT"
+    qemu-arm -L "$AZ01_SYSROOT" "$ck" --verify "$OUT" || die "az01-image --verify failed"
   fi
   echo "new image: $OUT"
   sha256sum "$OUT"

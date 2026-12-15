@@ -12,7 +12,8 @@ Layout (little-endian u32s, strings as u32 length + text + NUL, padded to 4): "A
 (0x108), the version string, the compatible strings (count + strings), the USB ids (count + u32s), the description,
 then "PARTL\\0\\0\\0", the partition length (u64), its name ("rootfs"), compression ("xz"), hash count, per hash its
 algorithm ("sha1") and value (u32 length + bytes); then the partition data; then the end marker (u32 0, "EOF\\0",
-u32 16, 12 zero bytes in Akai's 3.10.1 image). Unsigned: az01-image --signing-keys lists none."""
+u32 16, 12 zero bytes in Akai's 3.10.1 image). Unsigned: az01-image --signing-keys lists none. The partition's length
+must be a multiple of 8 (az01-image says "file corrupt" otherwise; build refuses)."""
 import hashlib, struct, sys
 
 
@@ -80,6 +81,8 @@ def main():
         open(sys.argv[3], "wb").write(part)
         return
     new = open(sys.argv[3], "rb").read() if cmd == "build" else part
+    if cmd == "build" and len(new) % 8:   # (Akai's az01-image calls such an image "file corrupt": found with 3.11)
+        sys.exit("the partition is %d bytes, not a multiple of 8: Akai's az01-image refuses that" % len(new))
     out = bytearray(d[:h["data_at"]])
     struct.pack_into("<Q", out, h["len_at"], len(new))
     out[h["hash_at"]:h["hash_at"] + 20] = hashlib.sha1(new).digest()

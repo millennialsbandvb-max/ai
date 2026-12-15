@@ -12,6 +12,20 @@ service adds their entries. All of it has been tested on the user's MPC.
 - **Deliver the whole image** (`MPC-3.10.0-Gen1-update.img`, ~196 MiB) with SendUserFile, plus its size and
   SHA-256: that works since the user moved to Max (Oct 2026). The 7 pieces `build_firmware.sh` also writes
   (`.part1` to `.part7`, under 30 MiB each, joined by the user) are the fallback if a whole-file send fails.
+- **MPC OS 3.11 (Dec 2026, the user's ask: "update firmware to the new 3.11 with all of our new stuff, forget our pitch
+  to midi, they have that built in"):** the base can now be Akai's official image, no Hakai:
+  https://cdn.inmusicbrands.com/Software/SM11PD26AMB/MPC-3.11.0-Gen1-update.img (168,862,696 bytes, SHA-256
+  `f9297e37fe2e29cf067073cf6ffe360010c96adc889afdbf8896a7132e34e685`; the release notes are in the same folder).
+  `tools/build_firmware.sh <that img> <out>` builds it (AZ01 container: version from the file name; patch_image.sh's
+  AZ01 branch). Its rootfs has ~21 MB free, so patch_image.sh packs /usr/bin/MPC with `upx -9` (3.11 ships it unpacked,
+  119 -> 54 MB; 3.10's was packed the same way and ran on the user's MPC; upx -d of the copy must equal the original;
+  packed and unpacked run the same under qemu up to the display). Akai's `az01-image --verify` (run under qemu from
+  the image's own sysroot) says "file corrupt" unless the compressed rootfs is a multiple of 8 bytes: patch_image.sh
+  changes a filler file (/usr/lib/nam-mpc/.align) and packs again until it is. 3.11's launcher sets no LD_PRELOAD, so
+  mpc-launch exports it in the environment (Hakai's launchers still get the sed copy). Pitch to MIDI (p2m-mpc) is out
+  of the build; our add-on's MIDI port is now "Other Things MIDI" (thinkin DMX's Hue CC Knob). No Hakai extras on
+  3.11 (mouse cursor, its driver). fw311 = the first 3.11 image; device-untested (boot with the packed MPC, the USB
+  update taking it).
 - **The Hakai original is not in the repo** (too big). It's in the user's Google Drive:
   https://drive.google.com/file/d/1VhMwT7Kt1D1Bia1Rm5BtfDJ2DOzDutO3/view (Hakai on MPC OS 3.10.0, 204,576,287
   bytes, SHA-256 `1776ae5e3a3eaa223e7242142c5ef10fc3cc4c4ded10599d76e9f7a6250dea9f`). Download with
