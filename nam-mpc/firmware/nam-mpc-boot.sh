@@ -37,6 +37,18 @@ for d in /data/other-things/*/.payload; do
     dest=$(dirname "$d"); name=$(basename "$dest")
     [ -f "$DIR/payload/$name.tar.zst" ] || { rm -rf "$dest"; echo "package $name: removed (not in this firmware)"; }
 done
+# what the 3.11 + HAKAI image (az01/hakai-boot.sh, mpc-unpack.sh) left on internal storage, when this firmware has
+# neither (the user went back to plain 3.11, Dec 2026): HAKAI's download (~1.3 GB) and the unpacked MPC copy (119 MB)
+if [ ! -e /usr/lib/nam-mpc/bin/hakai-boot.sh ]; then
+    for d in /data/other-things/hakai /data/other-things/hakai.new /data/other-things/hakai.old /data/other-things/hakai-download.zip /data/other-things/hakai-download.zip.part; do
+        [ -e "$d" ] && rm -rf "$d" && echo "removed $d (HAKAI is not in this firmware)"
+    done
+fi
+if [ ! -e /usr/lib/other-things/MPC.xz ] && ! grep -q ' /usr/bin/MPC ' /proc/self/mountinfo; then
+    for d in /data/other-things/MPC /data/other-things/MPC.ok /data/other-things/MPC.tmp; do
+        [ -e "$d" ] && rm -f "$d" && echo "removed $d (not used by this firmware)"
+    done
+fi
 
 file_of() { sed -n 's/.* file="\([^"]*\)".*/\1/p' "$1"; }
 entry_of() {   # the whole <PLUGIN .../> element listing file $1 (JUCE may wrap one over several lines), on one line

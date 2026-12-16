@@ -52,6 +52,9 @@ service adds their entries. All of it has been tested on the user's MPC.
   HAKAI (a real drive); then mode 2 as before. Off: hakai-off at a drive's top or /data/other-things/hakai-off. A new
   HAKAI release = change HAKAI_URL / HAKAI_SHA and rebuild. other-things-report.sh (in the 3.11 image) writes
   other-things-report.txt at 1 / 3 / 7 min to every writable /media/* (internal storage too).
+  **The user then dropped HAKAI** ("too many bugs", Dec 2026): back to plain 3.11 + ours (fw311p, MPC upx-packed, no
+  HAKAI, no report). build_firmware.sh does HAKAI only with HAKAI=1 (MPC_KEEP=xz then); nam-mpc-boot.sh removes what
+  the HAKAI image left in /data/other-things (hakai*, MPC, MPC.ok) when this firmware has no hakai-boot.sh / MPC.xz.
 - **The Hakai original is not in the repo** (too big). It's in the user's Google Drive:
   https://drive.google.com/file/d/1VhMwT7Kt1D1Bia1Rm5BtfDJ2DOzDutO3/view (Hakai on MPC OS 3.10.0, 204,576,287
   bytes, SHA-256 `1776ae5e3a3eaa223e7242142c5ef10fc3cc4c4ded10599d76e9f7a6250dea9f`). Download with
