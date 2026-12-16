@@ -1,0 +1,4 @@
+#!/bin/sh
+# (Other Things, MPC OS 3.11 image) Akai's MPC is kept compressed in /usr/lib/other-things/MPC.xz; other-things-mpc.service
+# normally binds the exact original over this file before MPC starts. If it hasn't, this unpacks and runs it.
+exec /bin/sh /usr/lib/other-things/mpc-unpack.sh run "$@"

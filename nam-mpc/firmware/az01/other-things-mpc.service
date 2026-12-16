@@ -1,0 +1,15 @@
+[Unit]
+Description=Other Things: Akai's MPC program, unpacked from the image and put at /usr/bin/MPC
+DefaultDependencies=no
+After=data.mount local-fs.target
+Wants=data.mount
+Before=acvs.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /usr/lib/other-things/mpc-unpack.sh prepare
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

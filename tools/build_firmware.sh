@@ -85,6 +85,10 @@ for b in sfizz-mpc/build/bundle duofx-mpc/build/bundle \
   cp -a "$REPO/$b/." "$W/extra/"
 done
 echo "plugins: $(ls "$W/extra/plugins" | tr '\n' ' ')"
+if [ -n "$AZ01" ]; then   # Akai's 3.10.1+: HAKAI's full mode from the drive at every boot, no menu (nam-mpc/firmware/az01/)
+  cp "$REPO/nam-mpc/firmware/az01/hakai-boot.sh" "$W/extra/bin/"
+  cp "$REPO/nam-mpc/firmware/az01/other-things-hakai.service" "$W/extra/services/"
+fi
 
 echo "== card versions (MPC OS 3.10.1+ External Plugin Support: <drive>/VST2 Plugins/)"
 python3 "$REPO/tools/card_packages.py" "$W/extra" "$REPO/nam-mpc/build/NAM-MPC.so" \
@@ -92,7 +96,7 @@ python3 "$REPO/tools/card_packages.py" "$W/extra" "$REPO/nam-mpc/build/NAM-MPC.s
 
 echo "== the image"
 rm -f "$OUT/$IMG"
-EXTRA="$W/extra" AZ01_SYSROOT="$W/sysroot" "$REPO/nam-mpc/firmware/patch_image.sh" "$IN" "$OUT/$IMG" | grep -E 'root filesystem OK|wrote|MPC:|verify'
+EXTRA="$W/extra" AZ01_SYSROOT="$W/sysroot" MPC_KEEP=$([ -n "$AZ01" ] && echo xz || echo upx) "$REPO/nam-mpc/firmware/patch_image.sh" "$IN" "$OUT/$IMG" | grep -E 'root filesystem OK|wrote|MPC:|verify'
 
 echo "== 7 pieces"
 rm -f "$OUT"/MPC-*-Gen1-update.img.part*

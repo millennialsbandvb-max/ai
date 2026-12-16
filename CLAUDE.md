@@ -24,8 +24,23 @@ service adds their entries. All of it has been tested on the user's MPC.
   changes a filler file (/usr/lib/nam-mpc/.align) and packs again until it is. 3.11's launcher sets no LD_PRELOAD, so
   mpc-launch exports it in the environment (Hakai's launchers still get the sed copy). Pitch to MIDI (p2m-mpc) is out
   of the build; our add-on's MIDI port is now "Other Things MIDI" (thinkin DMX's Hue CC Knob). No Hakai extras on
-  3.11 (mouse cursor, its driver). fw311 = the first 3.11 image; device-untested (boot with the packed MPC, the USB
-  update taking it).
+  3.11 (mouse cursor, its driver). fw311 = the first 3.11 image (MPC upx-packed, no HAKAI); device-untested.
+  **3.11 + HAKAI, no dual boot** (the user: HAKAI supports 3.11, "i do not want dual boot"; fw311h): HAKAI
+  (github.com/medampire/HAKAI, closed source; Gen1 package HAKAI_Gen1_MPC_<date>.zip from its releases, ~780 MB: drive
+  root autorun.sh, Launchers/, Hakai/ with hakai-autorun-gen1.sh = its boot-menu selector (stops acvs, draws to fb0)
+  and hakai-deploy-gen1.sh = the mode step (2 = full: stages into /run, writes /run/systemd/system/acvs.service.d/
+  zz-hakai-gen1.conf Environment=LD_PRELOAD=customBufferSizeMPC, mpcStream, hakai_driver, mpc_cursor_devmode,
+  hakai_vnc_capture_v1, hakai_menu_gen1, hakai_fileopen; daemon-reload; restarts MPC; restores its SSD copy of
+  MPC.settings in mode 2)). Its add-ons read /proc/self/exe's ELF (.dynsym) and mpc_cursor checks MPC's SHA-256, so MPC
+  must be Akai's exact file at /usr/bin/MPC: build_firmware.sh's AZ01 path sets MPC_KEEP=xz (patch_image.sh
+  keep_mpc_xz): /usr/lib/other-things/MPC.xz (xz -9e, CRC32; busybox xzcat unpacks it, qemu-checked) + .sha256 + .size,
+  /usr/bin/MPC = nam-mpc/firmware/az01/MPC (a script), other-things-mpc.service (before acvs) runs az01/mpc-unpack.sh:
+  unpack once to /data/other-things/MPC (else /run, /tmp; SHA-checked, .ok marker) and mount --bind it over
+  /usr/bin/MPC. az01/hakai-boot.sh (other-things-hakai.service, after acvs + nam-mpc.service): finds the drive with
+  Hakai/ ("MPC SSD" first), refreshes Hakai/usr/Hakai/MPC.settings from the settings in use, writes launcher-mode 2
+  (NOT .appchoice: that path calls hakai-syscontrol-ctl SAVE_SETTINGS through HAKAI's driver, not running at a fresh
+  boot, fatal) and runs hakai-deploy-gen1.sh; a file hakai-off at the drive's top skips it. The drive's root autorun.sh
+  (HAKAI's) must be deleted, or MPC's ScriptRunner asks and shows HAKAI's menu. Device-untested.
 - **The Hakai original is not in the repo** (too big). It's in the user's Google Drive:
   https://drive.google.com/file/d/1VhMwT7Kt1D1Bia1Rm5BtfDJ2DOzDutO3/view (Hakai on MPC OS 3.10.0, 204,576,287
   bytes, SHA-256 `1776ae5e3a3eaa223e7242142c5ef10fc3cc4c4ded10599d76e9f7a6250dea9f`). Download with

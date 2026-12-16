@@ -90,6 +90,41 @@ pack_mpc() {
   rm -rf "$tmp"
 }
 
+# MPC kept xz-compressed (MPC_KEEP=xz; for HAKAI, whose add-ons read MPC's own file): /usr/lib/other-things/MPC.xz
+# (+ .sha256, .size) and az01/mpc-unpack.sh, which other-things-mpc.service runs before MPC to unpack the exact
+# original once (to /data) and bind it over /usr/bin/MPC; /usr/bin/MPC becomes az01/MPC, a script doing the same if
+# the service hasn't. The compressed copy must unpack to the original byte for byte.
+keep_mpc_xz() {
+  local tmp az="$HERE/az01"; tmp="$(mktemp -d)"
+  dbg "dump /usr/bin/MPC $tmp/MPC" >/dev/null
+  upx -q -t "$tmp/MPC" >/dev/null 2>&1 && die "MPC is UPX-packed here; MPC_KEEP=xz wants Akai's own"
+  echo "== keeping MPC xz-compressed (unpacked at boot, for HAKAI)"
+  xz -9e -T1 --check=crc32 -c "$tmp/MPC" > "$tmp/MPC.xz" || die "xz failed"
+  xz -dc "$tmp/MPC.xz" | cmp -s - "$tmp/MPC" || die "the compressed MPC doesn't unpack to the original"
+  sha256sum "$tmp/MPC" | cut -d' ' -f1 > "$tmp/MPC.sha256"
+  stat -c %s "$tmp/MPC" > "$tmp/MPC.size"
+  local u=/etc/systemd/system/other-things-mpc.service
+  {
+    echo "rm /usr/bin/MPC"   # (first: the room for the compressed copy)
+    echo "mkdir /usr/lib/other-things"; echo "sif /usr/lib/other-things mode 040755"; echo "sif /usr/lib/other-things uid 0"; echo "sif /usr/lib/other-things gid 0"
+    for f in MPC.xz MPC.sha256 MPC.size; do echo "write $tmp/$f /usr/lib/other-things/$f"; echo "sif /usr/lib/other-things/$f mode 0100644"; echo "sif /usr/lib/other-things/$f uid 0"; echo "sif /usr/lib/other-things/$f gid 0"; done
+    echo "write $az/mpc-unpack.sh /usr/lib/other-things/mpc-unpack.sh"; echo "sif /usr/lib/other-things/mpc-unpack.sh mode 0100755"; echo "sif /usr/lib/other-things/mpc-unpack.sh uid 0"; echo "sif /usr/lib/other-things/mpc-unpack.sh gid 0"
+    echo "write $az/MPC /usr/bin/MPC"; echo "sif /usr/bin/MPC mode 0100755"; echo "sif /usr/bin/MPC uid 0"; echo "sif /usr/bin/MPC gid 0"
+    exists /etc/systemd/system/multi-user.target.wants || { echo "mkdir /etc/systemd/system/multi-user.target.wants"; echo "sif /etc/systemd/system/multi-user.target.wants mode 040755"; }
+    echo "write $az/other-things-mpc.service $u"; echo "sif $u mode 0100644"; echo "sif $u uid 0"; echo "sif $u gid 0"
+    echo "symlink /etc/systemd/system/multi-user.target.wants/other-things-mpc.service $u"
+  } | debugfs -w -f - "$ROOTFS" > "$tmp/log" 2>&1
+  if grep -iE 'error|not found|could not|failed|exists' "$tmp/log" | grep -v '^debugfs'; then die "debugfs reported problems (above)"; fi
+  local f
+  for f in MPC.xz MPC.sha256 MPC.size; do dbg "dump /usr/lib/other-things/$f $tmp/c" >/dev/null; cmp -s "$tmp/c" "$tmp/$f" || die "$f read back differs"; done
+  dbg "dump /usr/lib/other-things/mpc-unpack.sh $tmp/c" >/dev/null; cmp -s "$tmp/c" "$az/mpc-unpack.sh" || die "mpc-unpack.sh read back differs"
+  dbg "dump /usr/bin/MPC $tmp/c" >/dev/null; cmp -s "$tmp/c" "$az/MPC" || die "/usr/bin/MPC script read back differs"
+  grep -q 'Mode:  0755' <<<"$(dbg "stat /usr/bin/MPC")" || die "/usr/bin/MPC isn't executable"
+  grep -q "Fast link dest: \"$u\"" <<<"$(dbg "stat /etc/systemd/system/multi-user.target.wants/other-things-mpc.service")" || die "other-things-mpc.service link missing"
+  echo "MPC: $(cat "$tmp/MPC.size") bytes kept as $(stat -c %s "$tmp/MPC.xz") (sha256 $(cat "$tmp/MPC.sha256"))"
+  rm -rf "$tmp"
+}
+
 inject() {
   [ -f "$SO" ] || die "$SO missing: run build.sh first"
   [ -f "$SKIN/Plugin Skins/TUI.json" ] || die "$SKIN missing: run build.sh skin first"
@@ -109,7 +144,7 @@ inject() {
     echo "extra plugins: $(cd "$EXTRA/plugins" && ls | tr '\n' ' ')"
   fi
   echo "free space: $free bytes, NAM MPC needs about $need"
-  if [ "$free" -le $((need + 25165824)) ]; then pack_mpc; free=$(dbg stats | awk -F: '/^Free blocks:/ {f=$2} /^Block size:/ {b=$2} END {print f*b}'); echo "free space now: $free bytes"; fi
+  if [ "$free" -le $((need + 25165824)) ]; then if [ "${MPC_KEEP:-upx}" = xz ]; then keep_mpc_xz; else pack_mpc; fi; free=$(dbg stats | awk -F: '/^Free blocks:/ {f=$2} /^Block size:/ {b=$2} END {print f*b}'); echo "free space now: $free bytes"; fi
   # (keep 24 MB free after adding everything: it used to be "twice what we add", our own margin, which Schéma Light's
   # 14 MB no longer fitted)
   [ "$free" -gt $((need + 25165824)) ] || die "not enough free space in the root filesystem"

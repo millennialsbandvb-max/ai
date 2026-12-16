@@ -1,0 +1,13 @@
+[Unit]
+Description=Other Things: HAKAI's full mode at boot from the drive, no launcher menu
+After=acvs.service local-fs.target nam-mpc.service
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /usr/lib/nam-mpc/bin/hakai-boot.sh
+# (what HAKAI's deploy leaves running stays when it ends)
+RemainAfterExit=yes
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
