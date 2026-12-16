@@ -40,7 +40,18 @@ service adds their entries. All of it has been tested on the user's MPC.
   Hakai/ ("MPC SSD" first), refreshes Hakai/usr/Hakai/MPC.settings from the settings in use, writes launcher-mode 2
   (NOT .appchoice: that path calls hakai-syscontrol-ctl SAVE_SETTINGS through HAKAI's driver, not running at a fresh
   boot, fatal) and runs hakai-deploy-gen1.sh; a file hakai-off at the drive's top skips it. The drive's root autorun.sh
-  (HAKAI's) must be deleted, or MPC's ScriptRunner asks and shows HAKAI's menu. Device-untested.
+  (HAKAI's) must be deleted, or MPC's ScriptRunner asks and shows HAKAI's menu. Device-untested. The user tried it:
+  "no good" (no details); HAKAI's 3.11 notes (12-15 release: 3.11.x official firmware only; started from 3.11's menu
+  tile = Launchers/ -> the drive root autorun.sh -> selector -> Option 2; Enhancements > "Unverified controller
+  scripts" on; drive "MPC SSD", exFAT) say keep autorun.sh. Then "rewrite it without the drive bs, operate like the old
+  firm updates": **no drive needed** (fw311d): hakai-boot.sh downloads HAKAI's Gen1 release itself on the first boot
+  with internet (HAKAI_URL + HAKAI_SHA pinned to HAKAI_V2026-12-15, our debfetch: libcurl + SHA-256, ARM-tested with
+  3.11's libs) to /data/other-things/hakai (/data = the internal storage, /media/az01-internal is a bind of it; needs
+  ~2.4 GB free; busybox unzip, qemu-checked identical), keeps HAKAI's own cfgs / runtime from an older copy, and binds
+  it at "/media/MPC SSD" (/media is a tmpfs; HAKAI's binaries hard-code that path) unless that path already has
+  HAKAI (a real drive); then mode 2 as before. Off: hakai-off at a drive's top or /data/other-things/hakai-off. A new
+  HAKAI release = change HAKAI_URL / HAKAI_SHA and rebuild. other-things-report.sh (in the 3.11 image) writes
+  other-things-report.txt at 1 / 3 / 7 min to every writable /media/* (internal storage too).
 - **The Hakai original is not in the repo** (too big). It's in the user's Google Drive:
   https://drive.google.com/file/d/1VhMwT7Kt1D1Bia1Rm5BtfDJ2DOzDutO3/view (Hakai on MPC OS 3.10.0, 204,576,287
   bytes, SHA-256 `1776ae5e3a3eaa223e7242142c5ef10fc3cc4c4ded10599d76e9f7a6250dea9f`). Download with

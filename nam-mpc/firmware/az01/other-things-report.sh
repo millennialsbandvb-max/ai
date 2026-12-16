@@ -34,7 +34,7 @@ snap() {
 write_all() {   # $1 = file with the report so far
     for d in /media/*; do
         [ -d "$d" ] && [ -w "$d" ] || continue
-        case "$d" in /media/az01-internal*|/media/acvs*) continue ;; esac
+        case "$d" in /media/acvs*) continue ;; esac   # (az01-internal = the MPC's internal storage: there too)
         cp -f "$1" "$d/other-things-report.txt.tmp" 2>/dev/null && mv -f "$d/other-things-report.txt.tmp" "$d/other-things-report.txt" 2>/dev/null
     done
     sync
