@@ -1,0 +1,11 @@
+[Unit]
+Description=Other Things: a boot report on the USB drives (1, 3 and 7 minutes after boot)
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /usr/lib/nam-mpc/bin/other-things-report.sh
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

@@ -88,6 +88,8 @@ echo "plugins: $(ls "$W/extra/plugins" | tr '\n' ' ')"
 if [ -n "$AZ01" ]; then   # Akai's 3.10.1+: HAKAI's full mode from the drive at every boot, no menu (nam-mpc/firmware/az01/)
   cp "$REPO/nam-mpc/firmware/az01/hakai-boot.sh" "$W/extra/bin/"
   cp "$REPO/nam-mpc/firmware/az01/other-things-hakai.service" "$W/extra/services/"
+  cp "$REPO/nam-mpc/firmware/az01/other-things-report.sh" "$W/extra/bin/"   # (a boot report on the USB drives)
+  cp "$REPO/nam-mpc/firmware/az01/other-things-report.service" "$W/extra/services/"
 fi
 
 echo "== card versions (MPC OS 3.10.1+ External Plugin Support: <drive>/VST2 Plugins/)"

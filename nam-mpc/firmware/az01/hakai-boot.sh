@@ -3,7 +3,8 @@
 # the drive with HAKAI's Hakai/ folder is mounted ("MPC SSD" first, as HAKAI expects), this does what HAKAI's menu
 # does after its full mode is picked: launcher-mode 2, then HAKAI's own hakai-deploy-gen1.sh (it stages HAKAI into
 # /run, adds its preload drop-in for acvs.service and restarts MPC; our mpc-launch adds mpc-buttons.so after it).
-# A file named hakai-off at the top of the drive skips it (MPC with our things only).
+# A file named hakai-off at the top of the drive skips it (MPC with our things only). HAKAI on 3.11 is normally started
+# from its own menu tile (Launchers/, which runs the drive's root autorun.sh): keep its install as it is.
 exec >>/tmp/other-things-hakai.log 2>&1
 echo "===== HAKAI at boot $(date 2>/dev/null) ====="
 [ -e /run/other-things/hakai-started ] && { echo "already ran this boot"; exit 0; }
