@@ -68,6 +68,8 @@ echo "== TONE3000 (browse and download TONE3000 captures on the MPC)"
 (cd "$REPO/t3k-mpc" && ./build.sh arm >/dev/null && ./build.sh skin >/dev/null 2>&1 && ./build.sh bundle >/dev/null)
 echo "== MPC DJ (bigdoodah/mpc-dj v1.1.0, GPL-2.0, ported to 32-bit: mpcdj-mpc/)"
 (cd "$REPO/mpcdj-mpc" && rm -rf build/src && ./build.sh arm >/dev/null && ./build.sh skin >/dev/null 2>&1 && ./build.sh bundle >/dev/null)
+echo "== MPC Looper (sttm/mpc-looper v0.7.12, MIT: looper-mpc/)"
+(cd "$REPO/looper-mpc" && rm -rf build/src && ./build.sh arm >/dev/null 2>&1 && ./build.sh skin >/dev/null 2>&1 && ./build.sh bundle >/dev/null)
 echo "== thinkin DMX + Light Show (DMX lighting: dmx-mpc/)"
 (cd "$REPO/dmx-mpc" && ./build.sh arm >/dev/null 2>&1 && ./build.sh skin >/dev/null 2>&1 && ./build.sh bundle >/dev/null)
 # (Pitch to MIDI, p2m-mpc/, left the firmware in Dec 2026: MPC 3.11 has its own; the boot script drops its entry)
@@ -80,7 +82,7 @@ echo "== one bundle of everything"
 rm -rf "$W/extra" && mkdir -p "$W/extra"
 for b in sfizz-mpc/build/bundle duofx-mpc/build/bundle \
          trichorus-mpc/build/bundle vocal-mpc/build/bundle ambient-mpc/build/bundle quadrig-mpc/build/bundle ergo-mpc/build/bundle enzo-mpc/build/bundle chroma-mpc/build/bundle \
-         eq-mpc/build/bundle t3k-mpc/build/bundle mpcdj-mpc/build/bundle dmx-mpc/build/bundle browser-mpc/build/bundle \
+         eq-mpc/build/bundle t3k-mpc/build/bundle mpcdj-mpc/build/bundle looper-mpc/build/bundle dmx-mpc/build/bundle browser-mpc/build/bundle \
          mpc-remote/server/build/bundle; do
   cp -a "$REPO/$b/." "$W/extra/"
 done
