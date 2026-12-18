@@ -34,12 +34,10 @@ clock = [0.0]
 PIN = {"1": 1, "2": 25, "3": 24, "4": 23, "UP": 20, "A": 9, "B": 10, "C": 11, "D": 18, "DOWN": 19}
 script = []
 def tap(n): script.extend([("down", n), ("wait",), ("up", n), ("wait",)])
-tap("1"); tap("D")                                                         # TRACKS
-tap("UP")
 for n in ["1", "2", "3", "4", "A", "B", "C", "D"]: tap(n)                 # LOOPER
 tap("UP"); tap("1"); tap("2"); tap("3"); tap("3"); tap("4"); tap("4"); tap("A"); tap("A")   # RIG
 tap("UP"); tap("4"); tap("A")                                              # FX + MPC
-tap("UP"); tap("2")                                                        # wraps back to TRACKS
+tap("UP"); tap("1")                                                        # wraps back to LOOPER
 class Done(Exception): pass
 def sleep(dt):
     clock[0] += 0.05
@@ -55,9 +53,9 @@ except Done:
     pass
 usb = [b.hex(" ") for t, b in sent if t == "usb"]
 din = [b.hex(" ") for t, b in sent if t == "din"]
-want = ["cf 00", "cf 07", "b0 6a 7f", "b0 6b 7f", "b0 6c 7f", "b0 6d 7f", "b0 6e 7f", "b0 6f 7f", "b0 70 7f", "b0 71 7f",
+want = ["b0 6a 7f", "b0 6b 7f", "b0 6c 7f", "b0 6d 7f", "b0 6e 7f", "b0 6f 7f", "b0 70 7f", "b0 71 7f",
         "b0 19 7f", "b0 18 7f", "b0 1a 7f", "b0 1a 00", "b0 14 00", "b0 14 01", "b0 51 7f", "b0 51 00",
-        "b0 72 7f", "b0 59 7f", "cf 01"]
+        "b0 72 7f", "b0 59 7f", "b0 6a 7f"]
 print("usb:", usb)
 ok = usb == want and din == want
 print("PASSED" if ok else "FAILED")
