@@ -7,6 +7,9 @@ sys.path.insert(0, HERE)
 sent = []
 class Pin:
     def __init__(s, n): s.n = n
+board = types.ModuleType("board")
+for n in range(30):
+    setattr(board, "GP%d" % n, Pin(n))
 microcontroller = types.ModuleType("microcontroller")
 microcontroller.pin = types.SimpleNamespace(**{"GPIO%d" % n: Pin(n) for n in range(30)})
 pins = {}
@@ -26,7 +29,7 @@ class NP(list):
     def __init__(s, pin, n, **k): super().__init__([(0, 0, 0)] * n)
     def show(s): pass
 neopixel = types.ModuleType("neopixel"); neopixel.NeoPixel = NP
-for name, m in (("microcontroller", microcontroller), ("digitalio", digitalio), ("busio", busio), ("usb_midi", usb_midi), ("neopixel", neopixel)):
+for name, m in (("board", board), ("microcontroller", microcontroller), ("digitalio", digitalio), ("busio", busio), ("usb_midi", usb_midi), ("neopixel", neopixel)):
     sys.modules[name] = m
 import time as _t
 clock = [0.0]

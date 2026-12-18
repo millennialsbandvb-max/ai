@@ -3,9 +3,11 @@
 # Pins from PySwitch's pa_midicaptain_10.py / pa_midicaptain.py (github.com/Tunetown/PySwitch): switches active-low
 # with pull-ups, NeoPixels on GP7 (3 per switch), DIN MIDI UART TX GP16 / RX GP17 at 31250, ST7789 240x240 on SPI1
 # (CLK GP14, MOSI GP15, CS GP13, DC GP12). MIDI goes out of both USB and the 5-pin socket.
-# Pins by the RP2040's own names (microcontroller.pin.GPIOn): a Pico build of CircuitPython calls GP23 / GP24
-# SMPS_MODE / VBUS_SENSE, so board.GP23 isn't there on every unit.
+# Pins by the board's own names (board.GPn), as the first version that worked on the user's unit; the RP2040's raw
+# names (microcontroller.pin.GPIOn) only for a name the board doesn't have. The second version used the raw names
+# for all and the user's switches came out scrambled (Dec 2026), so this board's names don't match the raw numbers.
 import time
+import board
 import microcontroller
 import digitalio
 import busio
@@ -13,7 +15,8 @@ import usb_midi
 import config
 
 def P(n):
-    return getattr(microcontroller.pin, "GPIO%d" % n)
+    pin = getattr(board, "GP%d" % n, None)
+    return pin if pin is not None else getattr(microcontroller.pin, "GPIO%d" % n)
 
 SWITCH_PINS = {"1": 1, "2": 25, "3": 24, "4": 23, "UP": 20, "A": 9, "B": 10, "C": 11, "D": 18, "DOWN": 19}
 PIXELS = {"1": (0, 1, 2), "2": (3, 4, 5), "3": (6, 7, 8), "4": (9, 10, 11), "UP": (12, 13, 14),
