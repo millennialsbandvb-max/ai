@@ -107,6 +107,20 @@ static void logf_(const char *fmt, ...) {
     fclose(f);
 }
 
+/* loaded: say so (in MPC only; LD_PRELOAD also reaches systemd-inhibit and setarch on the way), so mpc-remote's /log
+ * shows it and mpc-launch's start count resets after a minute even if the panel input never comes up */
+__attribute__((constructor)) static void mpc_buttons_loaded(void) {
+    char exe[256];
+    const ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n <= 0) return;
+    exe[n] = 0;
+    const char *base = strrchr(exe, '/');
+    if (!base || strcmp(base, "/MPC")) return;
+    logf_("loaded into %s", exe);
+    FILE *f = fopen("/tmp/mpc-buttons-loaded", "w");
+    if (f) { fprintf(f, "%d\n", (int)getpid()); fclose(f); }
+}
+
 static int (*real_open(void))(snd_rawmidi_t **, snd_rawmidi_t **, const char *, int) {
     return (int (*)(snd_rawmidi_t **, snd_rawmidi_t **, const char *, int))dlsym(RTLD_NEXT, "snd_rawmidi_open");
 }

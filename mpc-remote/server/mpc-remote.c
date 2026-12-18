@@ -940,17 +940,28 @@ static void learn_tick(void) {
     }
 }
 
-/* MPC has run a minute with mpc-buttons.so: it works, so mpc-launch may keep loading it */
+/* MPC has run a minute with mpc-buttons.so loaded (its panel input working or not: the MIDI for our plugins needs
+ * only the library): it works, so mpc-launch may keep loading it */
+#define LOADED "/tmp/mpc-buttons-loaded"
+static int loaded_pid(void) {   /* the MPC that has mpc-buttons.so in it, or 0 */
+    FILE *f = fopen(LOADED, "r");
+    int pid = 0;
+    if (f) { if (fscanf(f, "%d", &pid) != 1) pid = 0; fclose(f); }
+    char d[32];
+    snprintf(d, sizeof d, "/proc/%d", pid);
+    return pid > 0 && !access(d, F_OK) ? pid : 0;
+}
 static void launch_ok(void) {
     static int done_pid;
-    struct snd_seq_addr v, h;
-    int pid;
     struct stat st;
-    if (btn_where(&v, &h, &pid) || pid == done_pid || stat(BTN_STATUS, &st) || time(NULL) - st.st_mtime < 60) return;
+    const int pid = loaded_pid();
+    if (!pid || pid == done_pid || stat(LOADED, &st) || time(NULL) - st.st_mtime < 60) return;
     done_pid = pid;
     FILE *f = fopen(LAUNCHES, "w");
     if (f) { fputs("0\n", f); fclose(f); sync(); }
-    LOG("buttons: MPC (pid %d) is up with the button input; panel input via %d:%d", pid, v.client, v.port);
+    struct snd_seq_addr v, h;
+    if (!btn_where(&v, &h, NULL)) LOG("buttons: MPC (pid %d) is up with mpc-buttons.so; panel input via %d:%d", pid, v.client, v.port);
+    else LOG("buttons: MPC (pid %d) is up with mpc-buttons.so (its panel input isn't: remote buttons off, MIDI to our plugins on)", pid);
 }
 
 /* ---- Web In: the page's audio, streamed into one of MPC's inputs ---------------------------------------------
@@ -2148,8 +2159,16 @@ static void handle_http(Client *c) {   /* a complete request is in c->in */
         char b[200] = "";
         if (!access(NO_BUTTONS, F_OK)) snprintf(b, sizeof b, "off (switched off on the page)");
         else if (!btn_where(&v, &h, NULL)) snprintf(b, sizeof b, "MPC's panel input at %d:%d (controller %d:%d)", v.client, v.port, h.client, h.port);
+        else if (loaded_pid()) snprintf(b, sizeof b, "mpc-buttons.so is in MPC (pid %d), but MPC's panel input didn't come through it", loaded_pid());
         else snprintf(b, sizeof b, "not available: MPC wasn't started with mpc-buttons.so (see below)");
         n += (size_t)snprintf(body + n, 300, "buttons: %s\n", b);
+        FILE *ll = fopen(CONF_DIR "/launch.log", "r");   /* what mpc-launch decided at MPC's last starts */
+        if (ll) {
+            char line[200];
+            n += (size_t)snprintf(body + n, 64, "mpc-launch:\n");
+            while (fgets(line, sizeof line, ll) && n < 3000) n += (size_t)snprintf(body + n, 202, "  %s", line);
+            fclose(ll);
+        } else n += (size_t)snprintf(body + n, 120, "mpc-launch: has never run (acvs.service isn't starting MPC through it)\n");
         const int wch = webin_channels();
         if (wch) n += (size_t)snprintf(body + n, 200, "web in: MPC's input has %d channels; streams go to inputs %u/%u\n",
                                        wch, (wring ? wring->pair : 0) * 2 + 1, (wring ? wring->pair : 0) * 2 + 2);
