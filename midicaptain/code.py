@@ -3,26 +3,34 @@
 # Pins from PySwitch's pa_midicaptain_10.py / pa_midicaptain.py (github.com/Tunetown/PySwitch): switches active-low
 # with pull-ups, NeoPixels on GP7 (3 per switch), DIN MIDI UART TX GP16 / RX GP17 at 31250, ST7789 240x240 on SPI1
 # (CLK GP14, MOSI GP15, CS GP13, DC GP12). MIDI goes out of both USB and the 5-pin socket.
+# Pins by the RP2040's own names (microcontroller.pin.GPIOn): a Pico build of CircuitPython calls GP23 / GP24
+# SMPS_MODE / VBUS_SENSE, so board.GP23 isn't there on every unit.
 import time
-import board
+import microcontroller
 import digitalio
 import busio
 import usb_midi
 import config
 
-SWITCH_PINS = {"1": board.GP1, "2": board.GP25, "3": board.GP24, "4": board.GP23, "UP": board.GP20,
-               "A": board.GP9, "B": board.GP10, "C": board.GP11, "D": board.GP18, "DOWN": board.GP19}
+def P(n):
+    return getattr(microcontroller.pin, "GPIO%d" % n)
+
+SWITCH_PINS = {"1": 1, "2": 25, "3": 24, "4": 23, "UP": 20, "A": 9, "B": 10, "C": 11, "D": 18, "DOWN": 19}
 PIXELS = {"1": (0, 1, 2), "2": (3, 4, 5), "3": (6, 7, 8), "4": (9, 10, 11), "UP": (12, 13, 14),
           "A": (15, 17, 16), "B": (18, 20, 19), "C": (21, 23, 22), "D": (24, 26, 25), "DOWN": (27, 29, 28)}
 NAMES = ("1", "2", "3", "4", "A", "B", "C", "D")
 
 # ---- switches
+errors = []
 switches = {}
-for name, pin in SWITCH_PINS.items():
-    io = digitalio.DigitalInOut(pin)
-    io.direction = digitalio.Direction.INPUT
-    io.pull = digitalio.Pull.UP
-    switches[name] = io
+for name, n in SWITCH_PINS.items():
+    try:
+        io = digitalio.DigitalInOut(P(n))
+        io.direction = digitalio.Direction.INPUT
+        io.pull = digitalio.Pull.UP
+        switches[name] = io
+    except Exception as e:   # (a pin in use or missing: that switch only)
+        errors.append("sw %s: %s" % (name, e))
 was_down = {name: False for name in SWITCH_PINS}
 last_change = {name: 0.0 for name in SWITCH_PINS}
 DEBOUNCE = 0.02
@@ -30,9 +38,10 @@ DEBOUNCE = 0.02
 # ---- MIDI out: USB and the 5-pin socket
 usb_out = usb_midi.ports[1] if len(usb_midi.ports) > 1 else None
 try:
-    din = busio.UART(board.GP16, board.GP17, baudrate=31250, timeout=0.001)
-except Exception:
+    din = busio.UART(P(16), P(17), baudrate=31250, timeout=0.001)
+except Exception as e:
     din = None
+    errors.append("din: %s" % e)
 
 def send_cc(cc, value):
     msg = bytes((0xB0 | ((config.CHANNEL - 1) & 15), cc & 127, value & 127))
@@ -46,9 +55,10 @@ def send_cc(cc, value):
 # ---- LEDs (optional: works without the neopixel library)
 try:
     import neopixel
-    leds = neopixel.NeoPixel(board.GP7, 30, brightness=config.BRIGHT, auto_write=False)
-except Exception:
+    leds = neopixel.NeoPixel(P(7), 30, brightness=config.BRIGHT, auto_write=False)
+except Exception as e:
     leds = None
+    errors.append("leds: %s" % e)
 
 def scale(colour, k):
     return (int(((colour >> 16) & 255) * k), int(((colour >> 8) & 255) * k), int((colour & 255) * k))
@@ -65,8 +75,8 @@ try:
     except ImportError:
         from displayio import FourWire
     displayio.release_displays()
-    spi = busio.SPI(board.GP14, board.GP15)
-    bus = FourWire(spi, command=board.GP12, chip_select=board.GP13, reset=None)
+    spi = busio.SPI(P(14), P(15))
+    bus = FourWire(spi, command=P(12), chip_select=P(13), reset=None)
     display = ST7789(bus, width=240, height=240, rowstart=80, rotation=180)
     group = displayio.Group()
     title = label.Label(terminalio.FONT, text="", color=0xFFFFFF, scale=3, x=8, y=120)
@@ -79,8 +89,13 @@ try:
     group.append(title)
     display.root_group = group
     screen = (title, cells)
-except Exception:
+    if errors:   # (shown small under the title for 5 s)
+        note = label.Label(terminalio.FONT, text="\n".join(errors)[:120], color=0xFF4040, x=4, y=160)
+        group.append(note)
+except Exception as e:
     screen = None
+    errors.append("screen: %s" % e)
+print("MIDI Captain for MPC:", errors or "ok")
 
 # ---- pages
 page = config.START_PAGE % len(config.PAGES)
@@ -151,19 +166,36 @@ def pressed(name):
         send_cc(cc, v)
         show()
 
-show()
-flashing = False
-while True:
-    now = time.monotonic()
-    for name, io in switches.items():
-        down = not io.value
-        if down != was_down[name] and now - last_change[name] > DEBOUNCE:
-            was_down[name] = down
-            last_change[name] = now
-            if down:
-                pressed(name)
-                flashing = True
-    if flashing:
-        paint()
-        flashing = any(t > now for t in flash.values())
-    time.sleep(0.002)
+def run():
+    flashing = False
+    show()
+    while True:
+        now = time.monotonic()
+        for name, io in switches.items():
+            down = not io.value
+            if down != was_down[name] and now - last_change[name] > DEBOUNCE:
+                was_down[name] = down
+                last_change[name] = now
+                if down:
+                    pressed(name)
+                    flashing = True
+        if flashing:
+            paint()
+            flashing = any(t > now for t in flash.values())
+        time.sleep(0.002)
+
+while True:   # (an error shows on the screen / blinks the UP and DOWN lights red, then it carries on)
+    try:
+        run()
+    except Exception as e:
+        print("error:", e)
+        try:
+            if screen:
+                screen[0].text = "ERR " + str(e)[:14]
+            if leds is not None:
+                for px in PIXELS["UP"] + PIXELS["DOWN"]:
+                    leds[px] = (255, 0, 0)
+                leds.show()
+        except Exception:
+            pass
+        time.sleep(1)
