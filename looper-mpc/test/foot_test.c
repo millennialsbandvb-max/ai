@@ -18,6 +18,18 @@ __attribute__((visibility("default"))) int mpc_ext_midi_read(unsigned *pos, unsi
     (*pos)++;
     return 1;
 }
+/* the panel's ring (MPC's own buttons), as the add-on's mpc_panel_midi_read */
+static unsigned char pring[256][3];
+static unsigned phead;
+__attribute__((visibility("default"))) int mpc_panel_midi_read(unsigned *pos, unsigned char msg[3]) {
+    if (*pos == 0xffffffffu) { *pos = phead; return 0; }
+    if (*pos == phead) return 0;
+    memcpy(msg, pring[*pos % 256], 3);
+    (*pos)++;
+    return 1;
+}
+static void panel(int st, int d1, int d2) { pring[phead % 256][0] = (unsigned char)st; pring[phead % 256][1] = (unsigned char)d1;
+                                            pring[phead % 256][2] = (unsigned char)d2; phead++; }
 static void cc(int ch, int num, int val) { ring[head % 256][0] = (unsigned char)(0xb0 | (ch - 1)); ring[head % 256][1] = (unsigned char)num;
                                            ring[head % 256][2] = (unsigned char)val; head++; }
 static intptr_t host(AEffect *e, int32_t op, int32_t i, intptr_t v, void *p, float o) {
@@ -58,6 +70,13 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof path, "%s/data", argv[2]); setenv("MPC_PLUGIN_FOLDER", path, 1);
     snprintf(path, sizeof path, "%s/rig-ch", argv[2]); setenv("LOOPER_RIG_CH", path, 1);
     FILE *f = fopen(path, "w"); fprintf(f, "5\n"); fclose(f);   /* 0dd Rig on MIDI Ch 5 */
+    /* MPC's buttons as the remote learned them (made-up codes: notes with a 0-velocity release, a CC, a note-off) */
+    snprintf(path, sizeof path, "%s/buttons.conf", argv[2]); setenv("LOOPER_BUTTONS", path, 1);
+    f = fopen(path, "w");
+    fprintf(f, "menu 90 10 7f 90 10 00\nrec 90 49 7f 90 49 00\noverdub 90 4a 7f 90 4a 00\nstop b0 51 7f b0 51 00\n"
+               "play 90 52 7f 80 52 00\nplaystart 90 53 7f 80 53 00\n");
+    fclose(f);
+    snprintf(path, sizeof path, "%s/rig-ch", argv[2]);
     void *so = dlopen(argv[1], RTLD_NOW);
     if (!so) { fprintf(stderr, "%s\n", dlerror()); return 1; }
     AEffect *(*entry)(audioMasterCallback) = (AEffect * (*)(audioMasterCallback)) dlsym(so, "VSTPluginMain");
@@ -103,6 +122,21 @@ int main(int argc, char **argv) {
     f = fopen(path, "w"); fprintf(f, "0\n"); fclose(f);   /* 0dd Rig on Omni: any channel */
     run(1.6);
     press(9, REC); press(9, PLAY); run(0.5); expect(0, "REC", "Record + Play on ch 9 with the rig on Omni");
+    /* MPC's own transport buttons (Follow MPC Buttons, on by default) */
+    panel(0xb0, 0x51, 0x7f); panel(0xb0, 0x51, 0); run(0.5); expect(0, "STOP", "MPC STOP (all loops stop)");
+    press(9, CLEAR); run(0.5); expect(0, "EMPTY", "Clear");
+    panel(0x90, 0x49, 0x7f); panel(0x90, 0x49, 0); run(0.3); expect(0, "EMPTY", "MPC REC (armed)");
+    panel(0x90, 0x52, 0x7f); panel(0x80, 0x52, 0); run(1.0); expect(0, "REC", "MPC PLAY (records)");
+    panel(0x90, 0x4a, 0x7f); panel(0x90, 0x4a, 0); run(0.5); expect(0, "DUB", "MPC OVERDUB while recording (into overdub)");
+    panel(0x90, 0x4a, 0x7f); panel(0x90, 0x4a, 0); run(0.5); expect(0, "PLAY", "MPC OVERDUB again (off)");
+    panel(0x90, 0x49, 0x7f); panel(0x90, 0x49, 0); run(0.5); expect(0, "DUB", "MPC REC while playing (overdub)");
+    panel(0xb0, 0x51, 0x7f); panel(0xb0, 0x51, 0); run(0.5); expect(0, "STOP", "MPC STOP");
+    panel(0x90, 0x53, 0x7f); panel(0x80, 0x53, 0); run(0.5); expect(0, "PLAY", "MPC PLAY START");
+    panel(0x90, 0x10, 0x7f); panel(0x90, 0x10, 0); run(0.3); expect(0, "PLAY", "MPC MENU (not ours: nothing)");
+    press(9, 114); run(0.3);   /* Follow MPC Buttons off */
+    panel(0xb0, 0x51, 0x7f); panel(0xb0, 0x51, 0); run(0.5); expect(0, "PLAY", "MPC STOP with Follow off (nothing)");
+    press(9, 114); run(0.3);   /* on again */
+    panel(0xb0, 0x51, 0x7f); panel(0xb0, 0x51, 0); run(0.5); expect(0, "STOP", "MPC STOP with Follow on again");
     fx->dispatcher(fx, effMainsChanged, 0, 0, 0, 0);
     fx->dispatcher(fx, effClose, 0, 0, 0, 0);
     printf("%s (%d failures)\n", fails ? "FAILED" : "all passed", fails);

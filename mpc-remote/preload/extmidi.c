@@ -4,7 +4,10 @@
  * (tools/picklist.h) and take the messages on their MIDI Ch. Only Control Change and Program Change are kept, never
  * the MPC's own panel (its private port). MPC still gets everything as before: this only looks.
  * CC 89-92 (any channel, going to 64 or more) also ask mpc-remote to do its recorded shortcut 1-4 (MPC's Tuner, say),
- * through its FIFO /tmp/mpc-shortcut. */
+ * through its FIFO /tmp/mpc-shortcut.
+ * The panel's own messages (buttons: notes / CCs; no pressure) go to a second ring, mpc_panel_midi_read, so MPC
+ * Looper can follow MPC's transport buttons (REC, OVERDUB, PLAY, PLAY START, STOP; the codes the remote learned in
+ * /data/mpc-remote/buttons.conf). Only a copy: MPC gets them as before. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -51,7 +54,25 @@ __attribute__((visibility("default"))) int mpc_ext_midi_read(unsigned *pos, unsi
     return 1;
 }
 
-/* the panel's input (mpc-buttons.c tells us), never copied */
+/* the panel's ring (MPC Looper follows MPC's buttons) */
+static unsigned char pring[RING][3];
+static unsigned phead;
+static void pput(unsigned char st, unsigned char d1, unsigned char d2) {
+    const unsigned at = __atomic_load_n(&phead, __ATOMIC_ACQUIRE);
+    pring[at % RING][0] = st; pring[at % RING][1] = d1; pring[at % RING][2] = d2;
+    __atomic_store_n(&phead, at + 1, __ATOMIC_RELEASE);
+}
+__attribute__((visibility("default"))) int mpc_panel_midi_read(unsigned *pos, unsigned char msg[3]) {
+    const unsigned h = __atomic_load_n(&phead, __ATOMIC_ACQUIRE);
+    if (*pos == 0xffffffffu) { *pos = h; return 0; }
+    if (*pos == h) return 0;
+    if (h - *pos > RING) *pos = h - RING;
+    memcpy(msg, pring[*pos % RING], 3);
+    (*pos)++;
+    return 1;
+}
+
+/* the panel's input (mpc-buttons.c tells us), never copied to the plugins' ring */
 static snd_rawmidi_t *panel[4];
 void extmidi_panel(snd_rawmidi_t *in) {
     for (int i = 0; i < 4; i++) if (!panel[i] || panel[i] == in) { panel[i] = in; return; }
@@ -59,10 +80,10 @@ void extmidi_panel(snd_rawmidi_t *in) {
 static int panel_client = -1, panel_port = -1;
 void extmidi_panel_port(int client, int port) { panel_client = client; panel_port = port; }
 
-/* raw MIDI bytes -> messages, per input (running status kept) */
+/* raw MIDI bytes -> messages, per input (running status kept); the panel's to pring (notes, CCs), others to ring */
 typedef struct { snd_rawmidi_t *h; unsigned char st, d[2]; int n; } Parser;
 static Parser parsers[8];
-static void parse(snd_rawmidi_t *h, const unsigned char *b, long n) {
+static void parse(snd_rawmidi_t *h, const unsigned char *b, long n, int is_panel) {
     Parser *p = NULL;
     for (int i = 0; i < 8 && !p; i++) if (parsers[i].h == h) p = &parsers[i];
     for (int i = 0; i < 8 && !p; i++) if (!parsers[i].h) { p = &parsers[i]; p->h = h; }
@@ -75,7 +96,8 @@ static void parse(snd_rawmidi_t *h, const unsigned char *b, long n) {
         p->d[p->n++] = c;
         const int type = p->st & 0xf0, need = type == 0xc0 || type == 0xd0 ? 1 : 2;
         if (p->n < need) continue;
-        if (type == 0xb0) put(p->st, p->d[0], p->d[1]);
+        if (is_panel) { if (type == 0x80 || type == 0x90 || type == 0xb0) pput(p->st, p->d[0], p->d[1]); }
+        else if (type == 0xb0) put(p->st, p->d[0], p->d[1]);
         else if (type == 0xc0) put(p->st, p->d[0], 0);
         p->n = 0;
     }
@@ -89,7 +111,7 @@ ssize_t snd_rawmidi_read(snd_rawmidi_t *h, void *buf, size_t size) {
     if (r > 0) {
         int mine = 0;
         for (int i = 0; i < 4; i++) if (panel[i] == h) mine = 1;
-        if (!mine) parse(h, (const unsigned char *)buf, (long)r);
+        parse(h, (const unsigned char *)buf, (long)r, mine);
     }
     return r;
 }
