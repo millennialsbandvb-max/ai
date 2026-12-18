@@ -1,5 +1,5 @@
 # MIDI Captain STD (PaintAudio, 10 switches, RP2040, CircuitPython): pages of switches that send MIDI CCs for the
-# MPC (MPC Looper, 0dd Rig; see config.py). Ours, for the user's MPC Live II firmware (repo: midicaptain/).
+# MPC (MPC tracks by Program Change, MPC Looper, 0dd Rig; see config.py). Ours, for the user's MPC Live II firmware (repo: midicaptain/).
 # Pins from PySwitch's pa_midicaptain_10.py / pa_midicaptain.py (github.com/Tunetown/PySwitch): switches active-low
 # with pull-ups, NeoPixels on GP7 (3 per switch), DIN MIDI UART TX GP16 / RX GP17 at 31250, ST7789 240x240 on SPI1
 # (CLK GP14, MOSI GP15, CS GP13, DC GP12). MIDI goes out of both USB and the 5-pin socket.
@@ -34,14 +34,20 @@ try:
 except Exception:
     din = None
 
-def send_cc(cc, value):
-    msg = bytes((0xB0 | ((config.CHANNEL - 1) & 15), cc & 127, value & 127))
+def send(msg):
     for port in (usb_out, din):
         if port is not None:
             try:
                 port.write(msg)
             except Exception:
                 pass
+
+def send_cc(cc, value):
+    send(bytes((0xB0 | ((config.CHANNEL - 1) & 15), cc & 127, value & 127)))
+
+def send_pc(program):
+    ch = getattr(config, "TRACK_CHANNEL", config.CHANNEL)
+    send(bytes((0xC0 | ((ch - 1) & 15), program & 127)))
 
 # ---- LEDs (optional: works without the neopixel library)
 try:
@@ -117,6 +123,8 @@ def paint():
             k = 1.0
         elif s[1] == "toggle" and state.get((page, name), 0):
             k = 1.0
+        elif s[1] == "pc" and state.get("pc") == s[2]:
+            k = 1.0
         else:
             k = 0.12
         for px in PIXELS[name]:
@@ -144,6 +152,10 @@ def pressed(name):
         v = 1 - state.get((page, name), 0)
         state[(page, name)] = v
         send_cc(cc, 127 if v else 0)
+    elif kind == "pc":
+        state["pc"] = cc
+        send_pc(cc)
+        paint()
     elif kind == "step":
         count = s[4] if len(s) > 4 else 128
         v = (state.get((page, name), -1) + 1) % count
