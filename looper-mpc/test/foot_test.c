@@ -45,6 +45,11 @@ static void expect(int loop, const char *want, const char *what) {
     if (!ok) fails++;
     printf("%s  L%d %s after %s\n", ok ? "PASS" : "FAIL", loop + 1, s, what);
 }
+static void selected(int want, const char *what) {
+    int n = (int)lrintf(fx->getParameter(fx, 51) * 3), ok = n == want;
+    if (!ok) fails++;
+    printf("%s  selected loop %d after %s\n", ok ? "PASS" : "FAIL", n + 1, what);
+}
 static void press(int ch, int num) { cc(ch, num, 127); run(0.05); }
 
 int main(int argc, char **argv) {
@@ -61,29 +66,43 @@ int main(int argc, char **argv) {
     fx->dispatcher(fx, effSetSampleRate, 0, 0, 0, 44100);
     fx->dispatcher(fx, effSetBlockSize, 0, 256, 0, 0);
     fx->dispatcher(fx, effMainsChanged, 0, 1, 0, 0);
-    /* (no quantize, free length: each press acts at once, as with Quantize Off on the page) */
-    for (int l = 0; l < 2; l++) { fx->setParameter(fx, 110 + l, 0); fx->setParameter(fx, 18 + 10 * l, 0); }
+    /* (no quantize, free length on loops 1-2: each press acts at once, as with Quantize Off on the page) */
+    for (int l = 0; l < 4; l++) { fx->setParameter(fx, 110 + l, 0); fx->setParameter(fx, 18 + 10 * l, 0); }
+    fx->setParameter(fx, 51, 0);   /* (setting a loop's Length selects it, as on the page: back to loop 1) */
     run(0.5);
+    enum { CYCLE = 106, PLAY, REC, STOP, UNDO, REDO, CLEAR, ALL };
     expect(0, "EMPTY", "start");
-    press(1, 106); run(0.3); expect(0, "EMPTY", "CC 106 on ch 1 (rig is on ch 5)");
-    press(5, 106); run(1.0); expect(0, "REC", "CC 106 on ch 5 (record)");
-    press(5, 106); run(0.5); expect(0, "DUB", "CC 106 again (REC > DUB)");
-    press(5, 106); run(0.3); expect(0, "PLAY", "CC 106 again (play)");
-    press(5, 107); run(0.3); expect(0, "DUB", "CC 107 (overdub)");
-    press(5, 107); run(0.3); expect(0, "PLAY", "CC 107 again");
-    press(5, 108); run(0.3); expect(0, "STOP", "CC 108 (stop)");
-    press(5, 106); run(0.3); expect(0, "PLAY", "CC 106 on a stopped loop (play)");
-    press(5, 110); run(1.0); expect(1, "REC", "CC 110 (loop 2 record)");
+    press(1, REC); press(1, PLAY); run(0.3); expect(0, "EMPTY", "Record + Play on ch 1 (rig is on ch 5)");
+    press(5, PLAY); run(0.3); expect(0, "EMPTY", "Play alone on an empty loop");
+    press(5, REC); run(0.3); expect(0, "EMPTY", "Record (armed: nothing starts)");
+    press(5, PLAY); run(1.0); expect(0, "REC", "Play on the armed loop (records)");
+    press(5, REC); run(0.5); expect(0, "DUB", "Record while recording (end the take into overdub)");
+    press(5, REC); run(0.5); expect(0, "PLAY", "Record in overdub (overdub off)");
+    press(5, REC); run(0.5); expect(0, "DUB", "Record while playing (overdub on)");
+    press(5, PLAY); run(0.5); expect(0, "PLAY", "Play in overdub (overdub off)");
+    press(5, STOP); run(0.3); expect(0, "STOP", "Stop");
+    press(5, PLAY); run(0.3); expect(0, "PLAY", "Play on a stopped loop");
+    press(5, UNDO); run(0.5); expect(0, "PLAY", "Undo (the overdub taken back)");
+    press(5, REDO); run(0.5); expect(0, "PLAY", "Redo");
+    press(5, CYCLE); run(0.3); selected(1, "Cycle");
+    press(5, REC); press(5, PLAY); run(1.0); expect(1, "REC", "Record + Play on loop 2");
     expect(0, "PLAY", "loop 2 recording (loop 1 untouched)");
-    press(5, 110); run(0.3); expect(1, "DUB", "CC 110 again");
-    press(5, 111); run(0.3); expect(1, "PLAY", "CC 111 (overdub off)");
-    press(5, 112); run(0.3); expect(1, "STOP", "CC 112 (stop)");
-    press(5, 109); run(0.5); expect(0, "EMPTY", "CC 109 (clear loop 1)");
-    expect(1, "STOP", "clearing loop 1 (loop 2 kept)");
-    press(5, 113); run(0.5); expect(1, "EMPTY", "CC 113 (clear loop 2)");
+    press(5, PLAY); run(0.5); expect(1, "PLAY", "Play while recording (end the take into play)");
+    press(5, CYCLE); run(0.3); selected(2, "Cycle");
+    fx->setParameter(fx, 38, 1.0f / 6);   /* loop 3: Length 1 bar (120 BPM: 2 s) */
+    run(0.3);
+    press(5, REC); press(5, PLAY); run(1.0); expect(2, "REC", "Record + Play on loop 3 (1 bar)");
+    run(2.0); expect(2, "DUB", "after the bar's cycle (overdub)");
+    press(5, REC); run(0.5); expect(2, "PLAY", "Record in overdub (off)");
+    press(5, CLEAR); run(0.5); expect(2, "EMPTY", "Clear");
+    press(5, UNDO); run(0.5); expect(2, "PLAY", "Undo after Clear (the loop back, playing)");
+    press(5, ALL); run(0.5); expect(0, "STOP", "All (something playing: all stop)"); expect(1, "STOP", "All");
+    press(5, ALL); run(0.5); expect(0, "PLAY", "All again (all play)"); expect(1, "PLAY", "All again");
+    press(5, CYCLE); press(5, CYCLE); run(0.3); selected(0, "Cycle twice (4, then back to 1)");
+    press(5, CLEAR); run(0.5); expect(0, "EMPTY", "Clear loop 1");
     f = fopen(path, "w"); fprintf(f, "0\n"); fclose(f);   /* 0dd Rig on Omni: any channel */
     run(1.6);
-    press(9, 106); run(0.5); expect(0, "REC", "CC 106 on ch 9 with the rig on Omni");
+    press(9, REC); press(9, PLAY); run(0.5); expect(0, "REC", "Record + Play on ch 9 with the rig on Omni");
     fx->dispatcher(fx, effMainsChanged, 0, 0, 0, 0);
     fx->dispatcher(fx, effClose, 0, 0, 0, 0);
     printf("%s (%d failures)\n", fails ? "FAILED" : "all passed", fails);
