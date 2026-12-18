@@ -52,6 +52,8 @@ enum { PL_PREV = PL_ROWS, PL_NEXT, PL_CLOSE, PL_TITLE, PL_FIXED,   /* after the 
 
 /* the MPC add-on's ring (extmidi.c), if it's loaded: found by the dynamic linker (weak: NULL without it) */
 extern int mpc_ext_midi_read(unsigned *pos, unsigned char msg[3]) __attribute__((weak, visibility("default")));
+/* without the add-on (MPC 3.11 didn't load it on the user's MPC): the plugin reads the controllers itself */
+#include "direct_midi.h"
 
 typedef struct {
     AEffect fx;                  /* what MPC sees */
@@ -402,13 +404,14 @@ static void pl_flush(PickWrap *w) {
 typedef struct { int32_t type, byteSize, deltaFrames, flags, noteLength, noteOffset; unsigned char midiData[4];
                  char detune, noteOffVelocity, reserved1, reserved2; } PlMidiEvent;
 static void pl_midi(PickWrap *w) {
-    if (!w->pl->midi || !mpc_ext_midi_read) return;
+    if (!w->pl->midi) return;
+    int (*rd)(unsigned *, unsigned char *) = mpc_ext_midi_read ? mpc_ext_midi_read : dm_read;
     enum { MAXEV = 32 };
     struct { int32_t numEvents; intptr_t reserved; PlMidiEvent *events[MAXEV]; } evs;
     PlMidiEvent ev[MAXEV];
     unsigned char m[3];
     int k = 0;
-    while (k < MAXEV && mpc_ext_midi_read(&w->midi_pos, m)) {
+    while (k < MAXEV && rd(&w->midi_pos, m)) {
         if (w->ch && (m[0] & 15) != w->ch - 1) continue;
         memset(&ev[k], 0, sizeof ev[k]);
         ev[k].type = 1;

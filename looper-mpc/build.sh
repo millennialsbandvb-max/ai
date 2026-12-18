@@ -47,6 +47,9 @@ test)   # upstream's host simulator, built for ARM, runs the ARM plugin under qe
   mkdir -p "$T/ft" && qemu-arm -L "$SYSROOT" "$T/foot_test" "$B/MPC-Looper.so" "$T/ft" | tail -3 ;;
 skin)
   [ -d "$P/src" ] || unpack
+  # upstream's page generator (tools/make_skin.py, patched by port.py: the 2-loop LOOPS tab) needs the parameter list
+  (cd "$P" && sed -i 's/ -Werror//' Makefile && make native build/host_sim >/dev/null && ./build/host_sim build/native/mpc-looper.so dump > build/params.json &&
+   python3 tools/make_skin.py)
   rm -rf "$B/skin" && mkdir -p "$B/skin/$PAGE"
   cp -a "$P/skins" "$B/skin/$PAGE/Plugin Skins"
   printf '<?xml version="1.0" encoding="utf-8"?>\n<plugincontent version="1.0">\n    <version>0.7.12.0</version>\n    <uiversion>0.1.0.0</uiversion>\n</plugincontent>\n' \
