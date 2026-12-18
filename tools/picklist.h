@@ -25,6 +25,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "../nam-mpc/src/vst2.h"
 
@@ -40,6 +42,8 @@ typedef struct {
     const char *const *titles;   /* shown over the list */
     pl_fn fn;
     int midi;                    /* 1: MIDI from the MPC's inputs, on a MIDI Ch of ours */
+    const char *share;           /* a file the MIDI Ch is written to ("0".."16"; 0 = Omni) for other plugins to follow:
+                                  * 0dd Rig's, which MPC Looper follows (the user's foot controller channel) */
 } PickLists;
 
 enum { PL_PREV = PL_ROWS, PL_NEXT, PL_CLOSE, PL_TITLE, PL_FIXED,   /* after the open flags: rows, then these */
@@ -58,6 +62,7 @@ typedef struct {
     float norm[PL_MAX];
     volatile unsigned char report[PL_MAX];
     int ch;                      /* MIDI Ch: 0 = Omni, 1..16 */
+    int shared;                  /* the MIDI Ch last written to pl->share (-1: not yet) */
     unsigned midi_pos;
     char *chunk;                 /* the plugin's chunk + our trailer */
     int *arrow;                  /* per plugin param: 0, or a "< " / " >" stepper arrow: +-(its partner's index + 1) */
@@ -417,8 +422,17 @@ static void pl_midi(PickWrap *w) {
     evs.reserved = 0;
     w->in->dispatcher(w->in, 25 /* effProcessEvents */, 0, 0, &evs, 0);
 }
+static void pl_share(PickWrap *w) {   /* (only on a change: one small write) */
+    if (!w->pl->share || w->shared == w->ch) return;
+    w->shared = w->ch;
+    char t[8];
+    const int len = snprintf(t, sizeof t, "%d\n", w->ch);
+    const int fd = open(w->pl->share, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd >= 0) { if (write(fd, t, (size_t)len) < 0) {} close(fd); }
+}
 static void pl_processReplacing(AEffect *e, float **in, float **out, int32_t n) {
     PickWrap *w = (PickWrap *)e->object;
+    pl_share(w);
     pl_unhold0(w);
     pl_flush(w);
     pl_midi(w);
@@ -448,6 +462,7 @@ static AEffect *pl_wrap(audioMasterCallback master, AEffect *(*make)(audioMaster
     w->sel = -1;
     w->nl = pl->n + (pl->midi ? 1 : 0);
     w->midi_pos = 0xffffffffu;   /* (from now on) */
+    w->shared = -1;
     w->arrow = (int *)calloc((size_t)(in->numParams > 0 ? in->numParams : 1), sizeof *w->arrow);
     const int nall = in->numParams + pl_nparams(pl);
     w->rest = (unsigned char *)calloc((size_t)nall, 1);

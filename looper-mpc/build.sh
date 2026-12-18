@@ -28,7 +28,10 @@ unpack() {
 case "$MODE" in
 host)
   unpack
-  (cd "$P" && make test) 2>&1 | tail -15 ;;
+  (cd "$P" && make test) 2>&1 | tail -15
+  # ours: the footswitch CCs + 0dd Rig's MIDI Ch (test/foot_test.c stands in for the add-on and the rig)
+  gcc -O1 -rdynamic -o "$B/foot_test" "$HERE/test/foot_test.c" -ldl -lm
+  rm -rf "$B/ft" && mkdir -p "$B/ft" && "$B/foot_test" "$P/build/native/mpc-looper.so" "$B/ft" ;;
 arm)
   [ -d "$P/src" ] || unpack
   arm-linux-gnueabihf-g++ "${FLAGS[@]}" "${SHARED[@]}" -DLOOPER_DATA_DIR="\"$DATA\"" -march=armv7-a -mfpu=neon-vfpv4 \
@@ -39,7 +42,9 @@ test)   # upstream's host simulator, built for ARM, runs the ARM plugin under qe
   T="$B/armtest" && rm -rf "$T" && mkdir -p "$T"
   arm-linux-gnueabihf-g++ -std=c++17 -O2 "$SDK/tools/host-sim/host_sim.cpp" -ldl -pthread -o "$T/host_sim"
   MPC_PLUGIN_FOLDER="$T/data" qemu-arm -L "$SYSROOT" "$T/host_sim" "$B/MPC-Looper.so" test --seconds 1 2>&1 | tail -4
-  ls "$T/data/Content" ;;
+  ls "$T/data/Content"
+  arm-linux-gnueabihf-gcc -O1 -rdynamic -o "$T/foot_test" "$HERE/test/foot_test.c" -ldl -lm
+  mkdir -p "$T/ft" && qemu-arm -L "$SYSROOT" "$T/foot_test" "$B/MPC-Looper.so" "$T/ft" | tail -3 ;;
 skin)
   [ -d "$P/src" ] || unpack
   rm -rf "$B/skin" && mkdir -p "$B/skin/$PAGE"

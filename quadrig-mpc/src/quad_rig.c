@@ -537,7 +537,8 @@ static const char *const LIST_KEYS[] = {"f1_preset", "f2_preset", "f3_preset", "
 static const char *const LIST_TITLES[] = {"FX 1 Presets", "FX 2 Presets", "FX 3 Presets", "FX 4 Presets", "FX 5 Presets", "FX 6 Presets",
                                           "Model Folders", "Models", "IR Folders", "IRs", KT(1), KT(2), KT(3), KT(4), KT(5), KT(6), "Rigs",
                                           "FX 1 Effects", "FX 2 Effects", "FX 3 Effects", "FX 4 Effects", "FX 5 Effects", "FX 6 Effects", "Banks"};
-static const PickLists LISTS = {RIG_LIST + 2 + NS, LIST_KEYS, LIST_TITLES, quad_pick, 1};   /* (1: MIDI Ch) */
+static const PickLists LISTS = {RIG_LIST + 2 + NS, LIST_KEYS, LIST_TITLES, quad_pick, 1,   /* (1: MIDI Ch) */
+                                "/dev/shm/other-things-rig-ch"};   /* (MPC Looper follows this MIDI Ch) */
 
 /* ---- rig presets (rigs.h) --------------------------------------------------------------------------------------- */
 static int alnum(char c) { return (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z'); }
