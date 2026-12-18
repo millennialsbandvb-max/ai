@@ -373,8 +373,8 @@ Each plugin folder's `build.sh` has modes `host` (PC test build), `arm`, `skin` 
   (pedal_looks.py patch, which also fixes the kit's preview for it). Device-untested: the look switching live (when= is device-proven for popups/modes).
 - **MIDI from controllers to our effects** (Oct 2026): the user found MPC doesn't pass MIDI to insert effects (MIDI
   Learn works but is tedious). `mpc-remote/preload/extmidi.c` (in mpc-buttons.so) hooks snd_rawmidi_read and
-  snd_seq_event_input, never the panel's input (mpc-buttons.c registers it), and keeps Control/Program Changes in a
-  ring; `mpc_ext_midi_read` is found by the plugins as a weak symbol (no dlsym, no -ldl). picklist.h with
+  snd_seq_event_input, never the panel's input (mpc-buttons.c registers it), and keeps Control Changes in a
+  ring (Program Change no longer, Dec 2026: MPC OS switches tracks with it and the user wants only that; the plugins' PC handling stays but gets nothing from controllers); `mpc_ext_midi_read` is found by the plugins as a weak symbol (no dlsym, no -ldl). picklist.h with
   PickLists.midi=1 (Duo FX, Ambient Lab, Quad Rig) reads it each block and sends the plugin those on its MIDI Ch
   (midi_ch: Omni / 1..16, a stepper with its own list; saved as a parameter, or as a 16-byte "PLWMIDI NN" trailer
   on a chunk plugin's chunk). The CCs are the plugins' own (Duo 80-88 + PC, Quad 81-85 + 64, Ambient 64 + PC 0-14 preset / 16-26 machine).

@@ -1,8 +1,8 @@
 /* extmidi.c (in mpc-buttons.so): MIDI from your controllers for our effect plugins. MPC doesn't pass MIDI on to
  * insert effects, so this copies what MPC itself reads from MIDI inputs (5-pin or USB, through ALSA raw MIDI or the
  * sequencer) into a ring that the plugins read, from the same process: they find mpc_ext_midi_read by dlsym
- * (tools/picklist.h) and take the messages on their MIDI Ch. Only Control Change and Program Change are kept, never
- * the MPC's own panel (its private port). MPC still gets everything as before: this only looks.
+ * (tools/picklist.h) and take the messages on their MIDI Ch. Only Control Change is kept (not Program Change: MPC OS
+ * switches tracks with it, and the user wants only that, Dec 2026), never the MPC's own panel (its private port). MPC still gets everything as before: this only looks.
  * CC 89-92 (any channel, going to 64 or more) also ask mpc-remote to do its recorded shortcut 1-4 (MPC's Tuner, say),
  * through its FIFO /tmp/mpc-shortcut.
  * The panel's own messages (buttons: notes / CCs; no pressure) go to a second ring, mpc_panel_midi_read, so MPC
@@ -98,7 +98,6 @@ static void parse(snd_rawmidi_t *h, const unsigned char *b, long n, int is_panel
         if (p->n < need) continue;
         if (is_panel) { if (type == 0x80 || type == 0x90 || type == 0xb0) pput(p->st, p->d[0], p->d[1]); }
         else if (type == 0xb0) put(p->st, p->d[0], p->d[1]);
-        else if (type == 0xc0) put(p->st, p->d[0], 0);
         p->n = 0;
     }
 }
@@ -125,14 +124,13 @@ int snd_seq_event_input(snd_seq_t *seq, void **ev) {
     if (r >= 0 && ev && *ev) {
         const unsigned char *e = (const unsigned char *)*ev;
         const int type = e[0], client = e[12], port = e[13];
-        if ((type == 10 || type == 11) && !(client == panel_client && port == panel_port)) {
+        if (type == 10 && !(client == panel_client && port == panel_port)) {   /* (CCs only: no Program Change) */
             unsigned char ch = e[16];
             uint32_t param;
             int32_t value;
             memcpy(&param, e + 20, 4);
             memcpy(&value, e + 24, 4);
-            if (type == 10) put((unsigned char)(0xb0 | (ch & 15)), (unsigned char)(param & 127), (unsigned char)(value & 127));
-            else put((unsigned char)(0xc0 | (ch & 15)), (unsigned char)(value & 127), 0);
+            put((unsigned char)(0xb0 | (ch & 15)), (unsigned char)(param & 127), (unsigned char)(value & 127));
         }
     }
     return r;

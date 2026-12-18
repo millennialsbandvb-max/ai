@@ -22,7 +22,7 @@ int main(void) {
     printf("panel ring: %d messages (want 3)\n", n);
     if (mpc_ext_midi_read(&ep, m)) { fails++; printf("panel leaked into the plugins' ring\n"); }
     /* a USB controller: its CC goes to the plugins' ring, not the panel's */
-    static const unsigned char ub[] = {0xb4, 0x6a, 0x7f};
+    static const unsigned char ub[] = {0xc4, 0x05, 0xb4, 0x6a, 0x7f};   /* a Program Change (not copied: MPC's own), a CC */
     fake_feed(ub, sizeof ub); snd_rawmidi_read(usb, buf, sizeof buf);
     if (!mpc_ext_midi_read(&ep, m) || m[0] != 0xb4 || m[1] != 0x6a) { fails++; printf("controller CC missing\n"); }
     if (mpc_panel_midi_read(&pp, m)) { fails++; printf("controller leaked into the panel ring\n"); }
