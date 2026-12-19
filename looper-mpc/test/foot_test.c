@@ -170,21 +170,11 @@ int main(int argc, char **argv) {
     f = fopen(path, "w"); fprintf(f, "0\n"); fclose(f);   /* 0dd Rig on Omni: any channel */
     run(1.6);
     press(9, REC); press(9, PLAY); waitfor("REC", 3, "Record + Play on ch 9 with the rig on Omni");
-    /* MPC's own transport buttons (Follow MPC Buttons, on by default) */
-    panel(0xb0, 0x51, 0x7f); panel(0xb0, 0x51, 0); run(0.5); expect(0, "STOP", "MPC STOP (all loops stop)");
+    /* MPC's own buttons: the one looper follows the MPC's transport instead (recording flag + count-in), so the
+     * presses themselves do nothing (acting on them too started it during the count-in) */
     press(9, CLEAR); run(0.5); expect(0, "EMPTY", "Clear");
-    panel(0x90, 0x49, 0x7f); panel(0x90, 0x49, 0); run(0.3); expect(0, "EMPTY", "MPC REC (armed)");
-    panel(0x90, 0x52, 0x7f); panel(0x80, 0x52, 0); waitfor("REC", 3, "MPC PLAY (records)");
-    waitfor("DUB", 3, "the take (into overdub)");
-    panel(0x90, 0x4a, 0x7f); panel(0x90, 0x4a, 0); run(0.5); expect(0, "PLAY", "MPC OVERDUB in overdub (off)");
-    panel(0x90, 0x49, 0x7f); panel(0x90, 0x49, 0); run(0.5); expect(0, "DUB", "MPC REC while playing (overdub)");
-    panel(0xb0, 0x51, 0x7f); panel(0xb0, 0x51, 0); run(0.5); expect(0, "STOP", "MPC STOP");
-    panel(0x90, 0x53, 0x7f); panel(0x80, 0x53, 0); run(0.5); expect(0, "PLAY", "MPC PLAY START");
-    panel(0x90, 0x10, 0x7f); panel(0x90, 0x10, 0); run(0.3); expect(0, "PLAY", "MPC MENU (not ours: nothing)");
-    press(9, 114); run(0.3);   /* Follow MPC Buttons off */
-    panel(0xb0, 0x51, 0x7f); panel(0xb0, 0x51, 0); run(0.5); expect(0, "PLAY", "MPC STOP with Follow off (nothing)");
-    press(9, 114); run(0.3);   /* on again */
-    panel(0xb0, 0x51, 0x7f); panel(0xb0, 0x51, 0); run(0.5); expect(0, "STOP", "MPC STOP with Follow on again");
+    panel(0x90, 0x49, 0x7f); panel(0x90, 0x49, 0); panel(0x90, 0x53, 0x7f); panel(0x80, 0x53, 0); run(2.5);
+    expect(0, "EMPTY", "MPC REC + PLAY START pressed (the transport, not the buttons, starts it)");
     /* the MPC's transport: recording starts the take / overdub, stopping it bounces the loop to a WAV */
     press(9, CLEAR); run(0.5); expect(0, "EMPTY", "Clear (for the transport test)");
     timeon = 1; tplaying = 1; run(0.5);

@@ -261,6 +261,9 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
         unsigned char m[3];
         while(mpc_panel_midi_read(&panelPos_,m)){
             if(!getBool(LOOPER_FOLLOW))continue;
+#ifdef LOOPER_ONE   // the one looper follows the MPC's transport (followRecording, with its count-in) instead: acting on
+            continue;   // the REC / PLAY presses too started it before the count-in (fw311y, once the add-on loaded again)
+#endif
             if(panelIs(panel_[0],m)||panelIs(panel_[1],m))footDo(1);
             else if(panelIs(panel_[2],m)||panelIs(panel_[3],m))footDo(2);
             else if(panelIs(panel_[4],m)){
