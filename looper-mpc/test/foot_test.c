@@ -36,13 +36,14 @@ static void cc(int ch, int num, int val) { ring[head % 256][0] = (unsigned char)
 typedef struct { double samplePos, sampleRate, nanoSeconds, ppqPos, tempo, barStartPos, cycleStartPos, cycleEndPos;
                  int32_t timeSigNumerator, timeSigDenominator, smpteOffset, smpteFrameRate, samplesToNextClock, flags; } TimeInfo;
 static TimeInfo ti;
-static int timeon, tplaying, trecording;
+static int timeon, tplaying, trecording, tfrozen;
+static double ppqoff;   /* added to the position: a negative count-in */
 static volatile int told_high;   /* the host was told about a ring piece past parameter 127 (upstream told only 0..127) */
 static intptr_t host(AEffect *e, int32_t op, int32_t i, intptr_t v, void *p, float o) {
     if (op == 0 && i >= 160 && i < 254) told_high = 1;   /* audioMasterAutomate */
     (void)e; (void)i; (void)v; (void)p; (void)o;
     if (op == 7 && timeon) {   /* audioMasterGetTime */
-        ti.sampleRate = 44100; ti.tempo = 120; ti.ppqPos = ti.samplePos / 44100 * 2; ti.barStartPos = floor(ti.ppqPos / 4) * 4;
+        ti.sampleRate = 44100; ti.tempo = 120; ti.ppqPos = ti.samplePos / 44100 * 2 + ppqoff; ti.barStartPos = floor(ti.ppqPos / 4) * 4;
         ti.timeSigNumerator = 4; ti.timeSigDenominator = 4;
         ti.flags = (tplaying ? 2 : 0) | (trecording ? 8 : 0) | 512 | 1024 | 2048 | 8192;
         return (intptr_t)&ti;
@@ -57,7 +58,7 @@ static void run(double sec) {   /* a tone in, real time-ish (the looper's disk w
     for (int b = 0; b < (int)(sec * 44100 / 256); b++) {
         for (int k = 0; k < 256; k++) { bl[k] = br[k] = 0.3f * (float)sin(ph); ph += 2 * M_PI * 220 / 44100; }
         fx->processReplacing(fx, in, out, 256);
-        if (tplaying) ti.samplePos += 256;
+        if (tplaying && !tfrozen) ti.samplePos += 256;
         usleep(2000);
     }
 }
@@ -184,7 +185,7 @@ int main(int argc, char **argv) {
     /* the MPC's transport: recording starts the take / overdub, stopping it bounces the loop to a WAV */
     press(9, CLEAR); run(0.5); expect(0, "EMPTY", "Clear (for the transport test)");
     timeon = 1; tplaying = 1; run(0.5);
-    trecording = 1; waitfor("REC", 4, "MPC recording starts (first take)");
+    trecording = 1; waitfor("REC", 5, "MPC recording starts (first take, after its count-in bar)");
     waitfor("DUB", 4, "the take (overdubbing while the MPC records)");
     trecording = 0; waitfor("PLAY", 3, "MPC recording stops (overdub off)");
     {   char cmd[1200]; int found = 0;
@@ -194,7 +195,27 @@ int main(int argc, char **argv) {
             found = system(cmd) == 0;
         }
         printf("%s  bounced to a WAV in Content/Exports\n", found ? "PASS" : "FAIL"); if (!found) fails++; }
-    trecording = 1; waitfor("DUB", 3, "MPC recording again (overdub)");
+    trecording = 1; waitfor("DUB", 5, "MPC recording again (overdub, after its count-in bar)");
+    trecording = 0; run(1.0);
+    /* count-in: the MPC's position during it is unknown, so three ways; the take must start where the MPC records */
+    #define CNT_START(what, want) { double q = ti.ppqPos; int ok = fabs(q - (want)) < 0.3; \
+        printf("%s  %s: take starts at beat %.2f (want %.2f)\n", ok ? "PASS" : "FAIL", what, q, (double)(want)); if (!ok) fails++; }
+    press(9, CLEAR); run(0.5); expect(0, "EMPTY", "Clear (count-in tests)");
+    tplaying = 0; run(0.1); ti.samplePos = 88200.0 * 8; tplaying = 1;   /* at bar 9 (beat 32), moving forward */
+    trecording = 1; run(1.0); expect(0, "EMPTY", "half way through the count-in bar (nothing recorded yet)");
+    waitfor("REC", 2, "the count-in bar (forward position)"); CNT_START("forward position, Count In on", 36);
+    trecording = 0; run(0.6); press(9, CLEAR); run(0.5); expect(0, "EMPTY", "Clear");
+    tplaying = 0; run(0.1); ti.samplePos = 88200.0 * 12; ppqoff = -4 - 88200.0 * 12 / 44100 * 2; tplaying = 1;   /* -4 .. 0 */
+    trecording = 1; waitfor("REC", 3, "a count-in before 0 (negative position)"); CNT_START("negative position", 0);
+    trecording = 0; run(0.6); press(9, CLEAR); run(0.5); ppqoff = 0;
+    tplaying = 0; run(0.1); ti.samplePos = 88200.0 * 16; tplaying = 1; tfrozen = 1;   /* position stands still */
+    trecording = 1; run(2.0); expect(0, "EMPTY", "a count-in with the position standing still");
+    tfrozen = 0; waitfor("REC", 1, "the position moving again"); CNT_START("frozen position", 64);
+    trecording = 0; run(0.6); press(9, CLEAR); run(0.5);
+    ti.samplePos = 88200.0 * 20; trecording = 1; run(0.8); trecording = 0; run(2.0);
+    expect(0, "EMPTY", "MPC stopped during the count-in (nothing recorded)");
+    fx->setParameter(fx, 254, 0); run(0.2);   /* Count In off: the take starts at once */
+    ti.samplePos = 88200.0 * 24; trecording = 1; waitfor("REC", 0.5, "Count In off"); CNT_START("Count In off", 96);
     trecording = 0; tplaying = 0; run(1.0);
     fx->dispatcher(fx, effMainsChanged, 0, 0, 0, 0);
     fx->dispatcher(fx, effClose, 0, 0, 0, 0);

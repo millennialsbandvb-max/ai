@@ -47,6 +47,7 @@ extern "C" int mpc_panel_midi_read(unsigned* pos,unsigned char msg[3]) __attribu
 #define LOOPER_STATE (StartRecordFirst+6)
 #define LOOPER_POS (StartRecordFirst+7)
 #define LOOPER_SEG (StartRecordFirst+8)
+#define LOOPER_COUNTIN (StartRecordFirst+8+128)
 #include <fcntl.h>
 #include <cstdio>
 #include <cstring>
@@ -62,6 +63,7 @@ s = s.replace(addp, addp + '''        addParam(mpc::boolParam("follow_mpc","Foll
             addParam(ro(mpc::choiceParam("ring_state","Looper",{"EMPTY","ARMED","REC","PLAY","STOP","DUB"},0)));
             addParam(ro(mpc::intParam("ring_pos","Position",0,127,0)));
             for(int k=0;k<128;++k)addParam(ro(mpc::intParam(("ring_seg"+std::to_string(k+1)).c_str(),("Seg "+std::to_string(k+1)).c_str(),0,25,0)));
+            addParam(mpc::boolParam("count_in","Count In",true));   // (ours: LOOPER_COUNTIN, after the ring)
         }
 ''', 1)
 fv = "    bool formatValue(int index,float value,std::string& out) override {\n"
@@ -79,6 +81,16 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
     bool footArm_[4]={},footUndone_[4]={};
     std::string posText_="4 BARS";
     bool hostRec_=false,bouncePending_=false;
+    // count-in (the user: "doesn't account for count in": MPC's REC + PLAY with its count-in made the looper record
+    // the count-in bar): a recording start waits. MPC's position during the count-in is unknown, so: if it reports a
+    // negative position, or one that stands still, the take starts as it passes 0 / starts moving; if it moves
+    // forward from the start, Count In (our param, default on) skips one bar. The take then starts with no grid
+    // wait (quantOff_: Quantize Off for that block), so it lands on the bar the MPC records from.
+    int cntAct_=0;bool cntNeg_=false,cntFrozen_=false,quantOff_=false,quantBack_=false;double cntAt_=0,cntLast_=0;int cntBlocks_=0;
+    void cntFire(int st){const int a=cntAct_;cntAct_=0;quantOff_=true;
+        if(a==1&&(st==F_EMPTY||st==F_ARMED)){set(RecAction,0);mark(RecAction);footSend(0,REC);}
+        else if(a==2&&(st==F_PLAY||st==F_STOP))footSend(0,DUB);
+        footArm_[0]=false;}
     void followRecording(const mpc::Transport& t){   // the MPC's own REC / OVERDUB / PLAY / STOP, from its transport
 #ifndef LOOPER_ONE
         (void)t;return;
@@ -86,10 +98,26 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
         if(!getBool(LOOPER_FOLLOW)||!t.valid)return;
         const bool rec=t.recording&&t.playing;
         const int st=getInt(ix(0,STATUS));
-        if(rec&&!hostRec_){   // the MPC started recording: first take (then overdub on), or overdub
-            footArm_[0]=false;
-            if(st==F_EMPTY){set(RecAction,0);mark(RecAction);footSend(0,REC);}
-            else if(st==F_PLAY||st==F_STOP)footSend(0,DUB);
+        const double bar=double(std::clamp(t.timeSigNumerator,1,32))*4/std::clamp(t.timeSigDenominator,1,32);
+        if(rec&&!hostRec_){   // the MPC started recording: first take (then overdub on), or overdub, after a count-in
+            footArm_[0]=false;cntAct_=0;
+            if(st==F_EMPTY){cntAct_=1;footArm_[0]=true;}
+            else if(st==F_PLAY||st==F_STOP)cntAct_=2;
+            cntNeg_=t.ppqValid&&t.ppqPos<-1e-6;cntFrozen_=false;cntAt_=cntLast_=t.ppqPos;cntBlocks_=0;
+            if(cntAct_&&!t.ppqValid)cntFire(st);   // (no position: start now)
+        }else if(rec&&cntAct_){   // waiting out the count-in
+            const double q=t.ppqPos;++cntBlocks_;
+            if(q<-1e-6)cntNeg_=true;
+            if(std::fabs(q-cntLast_)<1e-9)cntFrozen_=true;
+            const bool moving=q>cntLast_+1e-9;
+            if(cntNeg_){if(q>=-1e-6)cntFire(st);}   // count-in before 0: start as it passes 0
+            else if(cntFrozen_){if(moving)cntFire(st);}   // count-in while the position stood still
+            else if(!getBool(LOOPER_COUNTIN)){if(moving)cntFire(st);}   // no count-in: start now
+            else if(q>=cntAt_+bar-1e-6)cntFire(st);   // count-in in the position: one bar after the start
+            if(cntBlocks_>20000)cntFire(st);   // (never wait forever)
+            cntLast_=q;
+        }else if(!rec&&hostRec_&&cntAct_){   // stopped during the count-in: nothing was recorded
+            cntAct_=0;footArm_[0]=false;
         }else if(!rec&&hostRec_){   // it stopped recording: overdub off, keep playing, then bounce to a WAV
             if(st==F_REC){set(RecAction,1);mark(RecAction);footSend(0,REC);bouncePending_=true;}
             else if(st==F_DUB){footSend(0,DUB);bouncePending_=true;}
@@ -105,7 +133,8 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
 #ifdef LOOPER_ONE   // (the firmware's build and our test; upstream's own tests run four free loops)
         if(getInt(SelectedLoop)!=0){set(SelectedLoop,0);mark(SelectedLoop);}
         if(!getBool(SlotSyncFirst)){set(SlotSyncFirst,1);mark(SlotSyncFirst);}
-        if(getInt(SlotQuantFirst)!=2){set(SlotQuantFirst,2);mark(SlotQuantFirst);}
+        if(quantOff_){quantOff_=false;quantBack_=true;set(SlotQuantFirst,0);mark(SlotQuantFirst);}   // (a take after a count-in)
+        else if(getInt(SlotQuantFirst)!=2){quantBack_=false;set(SlotQuantFirst,2);mark(SlotQuantFirst);}
         if(getInt(ix(0,LENGTH))==0){set(ix(0,LENGTH),3);mark(ix(0,LENGTH));}   // (no Free: 4 bars)
 #endif
         static const int group[13]={0,1,2,3,4,5,5,4,4,4,0,0,0};   // EMPTY ARMED REC PLAY STOP DUB FINISH BUSY .. errors
@@ -248,7 +277,7 @@ for k in range(128):   # a 4-bar loop playing at bar 2 beat 3 (beat 6 of 16, fla
  strip=Image.open(S/f'seg_{k}.png');_,(bx,by,bw,bh)=seg_box[k]
  fr=strip.crop((0,f*bh,bw,(f+1)*bh));preview.paste(fr,(RX+bx,RY+by),fr)
 pd=ImageDraw.Draw(preview);text(pd,(RX+RING/2,RY+160),'PLAY',44,GREEN,'mm');text(pd,(RX+RING/2,RY+220),'2.3  /  4 BARS',24,MUTED,'mm')
-for fname,px,py in [('oldub_off.png',X,222),('mtstop_off.png',X+320,217),('olundo_off.png',X,330),('olclear_off.png',X+270,330),('olwarp_off.png',X,420),('mpcbuttons_on.png',X+220,420),('save_off.png',1015,11)]+[(f'oln_{c}_{"on" if c==2 else "off"}.png',X+c*110,132) for c in range(6)]:
+for fname,px,py in [('oldub_off.png',X,222),('mtstop_off.png',X+320,217),('olundo_off.png',X,330),('olclear_off.png',X+270,330),('olwarp_off.png',X,420),('mpcbuttons_on.png',X+220,420),('countin_on.png',X+460,420),('save_off.png',1015,11)]+[(f'oln_{c}_{"on" if c==2 else "off"}.png',X+c*110,132) for c in range(6)]:
  im=assets[fname];preview.paste(im,(px,py),im if im.mode=='RGBA' else None)
 preview.paste(fader.crop((0,60*150,60,61*150)),(1170,222))
 text(pd,(390,16),'120.0',25);text(pd,(850,19),'READY',19)
@@ -258,11 +287,11 @@ ms.write_text(m)
 # tools/direct_midi.h next to the source (both our build and upstream's Makefile find it there)
 import shutil
 shutil.copy(pathlib.Path(__file__).resolve().parent.parent / "tools/direct_midi.h", p.parent / "direct_midi.h")
-# our Follow MPC Buttons + 131 ring parameters make 254: upstream's integration test counts them
+# our Follow MPC Buttons + 131 ring parameters + Count In make 255: upstream's integration test counts them
 t = p.parent.parent / "tests/integration_test.cpp"
 tt = t.read_text()
 assert tt.count("plugin.numParams()==122") == 1, "port.py: upstream changed (integration_test param count)"
-t.write_text(tt.replace("plugin.numParams()==122", "plugin.numParams()==254"))
+t.write_text(tt.replace("plugin.numParams()==122", "plugin.numParams()==255"))
 # glibc here marks nice() warn_unused_result; upstream builds with -Werror, so a (void) cast still fails: drop -Werror
 m = p.parent.parent / "Makefile"
 m.write_text(m.read_text().replace(" -Werror", ""))
