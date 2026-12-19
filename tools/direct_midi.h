@@ -105,6 +105,24 @@ static void *dm_thread(void *arg) {
     return NULL;
 }
 
+/* The thread runs this library's code for good, so the library must never be unloaded: JUCE dlcloses a plugin's
+ * file when its last instance goes (MPC's plugin scan at startup, a project closing, a plugin removed), and the thread
+ * then jumped into freed memory: MPC crashed at startup and at random (fw311r, Dec 2026). Reopening ourselves with
+ * RTLD_NODELETE keeps the file mapped until MPC exits. */
+#ifdef _GNU_SOURCE
+static int dm_where(const void *a, const char **path) { Dl_info i; if (!dladdr(a, &i)) return 0; *path = i.dli_fname; return 1; }
+#else
+typedef struct { const char *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } dm_dl_info;
+extern int dladdr(const void *, dm_dl_info *);
+static int dm_where(const void *a, const char **path) { dm_dl_info i; if (!dladdr(a, &i)) return 0; *path = i.dli_fname; return 1; }
+#endif
+static int dm_pin(void) {
+    const char *path = NULL;
+    if (!dm_where((const void *)&dm_ring, &path) || !path || !*path) return 0;
+    if (!strstr(path, ".so")) return 1;   /* built into a program (tests): never unloaded */
+    return dlopen(path, RTLD_NOW | RTLD_NOLOAD | 0x01000 /* RTLD_NODELETE */) != NULL;
+}
+
 #define DM_SYM(v, n) (*(void **)&(v) = dlsym(RTLD_DEFAULT, n))
 static void dm_start(void) {
     if (__atomic_load_n(&dm_state, __ATOMIC_ACQUIRE)) return;
@@ -126,7 +144,7 @@ static void dm_start(void) {
             if (dm_open && dm_set_name && dm_port && dm_connect_from && dm_input && dm_client_id && dm_ci_malloc &&
                 dm_ci_set_client && dm_ci_get_client && dm_ci_get_name && dm_next_client && dm_pi_malloc &&
                 dm_pi_set_client && dm_pi_set_port && dm_pi_get_port && dm_pi_get_cap && dm_next_port &&
-                dm_open(&seq, "default", 3 /* DUPLEX */, 1 /* NONBLOCK */) >= 0) {
+                dm_pin() && dm_open(&seq, "default", 3 /* DUPLEX */, 1 /* NONBLOCK */) >= 0) {
                 dm_set_name(seq, "Other Things In");
                 pthread_t t;
                 if (pthread_create(&t, NULL, dm_thread, seq) == 0) { pthread_detach(t); ok = 1; }
