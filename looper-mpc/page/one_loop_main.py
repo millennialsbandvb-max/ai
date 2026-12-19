@@ -1,14 +1,18 @@
 # The LOOPS tab for ONE looper, always synced (ours, Dec 2026, the user: "make it one single looper ... always synced to
 # the loop length"; the ring = "1/4 notes of the loop ... sub divide based on loop length"). Pasted by port.py into
 # upstream's tools/make_skin.py in place of its four-column LOOPS tab (it uses that file's helpers). The ring is a base
-# picture plus 32 fixed pieces (11.25 degrees each), each an RGBA filmstrip of 12 frames = colour (dark / armed / rec /
-# play / stop / dub) x 2 (0: runs on into the next piece, 1: ends a segment with a gap): our params Seg 1..32 =
-# colour*2 + end. The plugin groups pieces into the loop's beats (1 bar: 8 pieces a beat; 8+ bars: one), so the count
-# follows the length with no show/hide rule (a first try swapped four sets by IndexedEnabling on a read-only param:
-# on the MPC it stayed on one set). Centre: our Looper state and Position (bar.beat) readouts. The ring is also the
-# Rec/Play button.
+# picture plus 128 fixed pieces (2.8125 degrees each; RC-600 style: the circle is the whole loop, one segment per
+# quarter note, each bar its own colour), each an RGBA filmstrip of 26 frames: 0/1 dark, then
+# 2 + (bar colour*3 + level)*2 + end (level 0 dim = not played yet, 1 lit = played, 2 flash = the current beat's first
+# half; end 1 = the piece ends its beat: a gap). The plugin groups 128/beats pieces per beat (1 bar: 32 .. 32 bars: 1),
+# so the count follows the length with no show/hide rule. Centre: our Looper state and Position (bar.beat) readouts.
+# The ring is also the Rec/Play button.
 RING=380;LAYOUT_P=123;STATE_P=124;POS_P=125;SEG_P=126
-SEG_COL=['#262d36','#7a2c31','#ff4b55','#5ee07a','#9aa6b2','#ffbf3a']
+DARK='#262d36';BAR_COL=['#ff5a5f','#3fa9ff','#5ee07a','#ffbf3a']   # bars 1, 2, 3, 4 (then again)
+def _mix(a,b,t):
+ a=[int(a[i:i+2],16) for i in (1,3,5)];b=[int(b[i:i+2],16) for i in (1,3,5)]
+ return '#'+''.join(f'{round(x+(y-x)*t):02x}' for x,y in zip(a,b))
+SEG_COL=[DARK]+[c for b in BAR_COL for c in (_mix('#161b22',b,0.32),b,_mix(b,'#ffffff',0.6))]
 def clabel(name,p,bounds,size,color='ffeef2f6'):
  lab=label(name,p,bounds,size,color)
  for key,value in lab:
@@ -20,14 +24,20 @@ def clabel(name,p,bounds,size,color='ffeef2f6'):
        for j,(c,e) in enumerate(b):
         if c=='justification':b[j]=(c,'centred')
  return lab
-def seg_strip(k):   # piece k: frames colour*2 + end, cropped to the piece
- R=RING/2-8;W=24;cx=cy=RING/2;step=360/32;gap=3.0
+NP=128
+def seg_strip(k):   # piece k: its 26 frames, cropped to the piece
+ R=RING/2-8;W=26;cx=cy=RING/2;step=360/NP;gap=1.6
  a0=-90+k*step
  frames=[]
  for col in SEG_COL:
   for end in (0,1):
-   f=Image.new('RGBA',(RING,RING),(0,0,0,0));ImageDraw.Draw(f).arc((cx-R,cy-R,cx+R,cy+R),a0,a0+step-(gap if end else 0),fill=col,width=W);frames.append(f)
- x0,y0,x1,y1=frames[0].getchannel('A').getbbox();w,h=x1-x0,y1-y0
+   f=Image.new('RGBA',(RING,RING),(0,0,0,0))
+   ImageDraw.Draw(f).arc((cx-R,cy-R,cx+R,cy+R),a0,a0+step+(0 if end else 0.6)-(gap if end else 0),fill=col,width=W);frames.append(f)
+ box=None
+ for f in frames:
+  bb=f.getchannel('A').getbbox()
+  if bb:box=bb if not box else (min(box[0],bb[0]),min(box[1],bb[1]),max(box[2],bb[2]),max(box[3],bb[3]))
+ x0,y0,x1,y1=box;w,h=x1-x0,y1-y0
  im=Image.new('RGBA',(w,h*len(frames)),(0,0,0,0))
  for i,f in enumerate(frames):im.paste(f.crop((x0,y0,x1,y1)),(0,i*h))
  file=f'seg_{k}.png';im.save(S/file);return file,(x0,y0,w,h)
@@ -46,9 +56,9 @@ d.rounded_rectangle((20,76,1259,540),radius=16,fill=CARD,outline=BORDER,width=1)
 RX,RY=50,96
 d.ellipse((RX+60,RY+60,RX+RING-60,RY+RING-60),fill='#0d1116',outline=BORDER,width=2)   # the centre disc
 seg_box={}
-for k in range(32):
+for k in range(NP):
  f,(bx,by,bw,bh)=seg_box[k]=seg_strip(k)
- data=O(('version',2),('imageType','FilmStrip'),('colour','00000000'),('image',f),('numFrames',12),('handleName','Data'),('animated',False))
+ data=O(('version',2),('imageType','FilmStrip'),('colour','00000000'),('image',f),('numFrames',26),('handleName','Data'),('animated',False))
  children.append(entry(f'seg {k}','Image',data,f'{RX+bx} {RY+by} {bw} {bh}',SEG_P+k))
 children.append(clabel('looper state',STATE_P,f'{RX+90} {RY+130} {RING-180} 60',44))
 children.append(clabel('looper position',POS_P,f'{RX+80} {RY+200} {RING-160} 40',24,'ffa1aebb'))

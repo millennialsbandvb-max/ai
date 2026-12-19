@@ -56,12 +56,12 @@ addp = '''        for(int n=0;n<4;++n)addParam(mpc::boolParam(("loop"+std::to_st
 '''
 assert s.count(addp) == 1, "port.py: upstream changed (Start Rec params)"
 s = s.replace(addp, addp + '''        addParam(mpc::boolParam("follow_mpc","Follow MPC Buttons",true));   // (ours: LOOPER_FOLLOW)
-        {   // (ours: the one-loop page's ring: layout (segments 4/8/16/32), state, beat, then 32 segments' colours)
+        {   // (ours: the one-loop page's ring: layout (unused), state, beat, then 128 pieces' frames)
             auto ro=[](mpc::Param p){p.automatable=false;return p;};
             addParam(ro(mpc::intParam("ring_layout","Ring Layout",0,3,2)));
             addParam(ro(mpc::choiceParam("ring_state","Looper",{"EMPTY","ARMED","REC","PLAY","STOP","DUB"},0)));
             addParam(ro(mpc::intParam("ring_pos","Position",0,127,0)));
-            for(int k=0;k<32;++k)addParam(ro(mpc::intParam(("ring_seg"+std::to_string(k+1)).c_str(),("Seg "+std::to_string(k+1)).c_str(),0,11,0)));
+            for(int k=0;k<128;++k)addParam(ro(mpc::intParam(("ring_seg"+std::to_string(k+1)).c_str(),("Seg "+std::to_string(k+1)).c_str(),0,25,0)));
         }
 ''', 1)
 fv = "    bool formatValue(int index,float value,std::string& out) override {\n"
@@ -111,20 +111,26 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
         static const int group[13]={0,1,2,3,4,5,5,4,4,4,0,0,0};   // EMPTY ARMED REC PLAY STOP DUB FINISH BUSY .. errors
         int st=getInt(ix(0,STATUS));if(footArm_[0]&&(st==0||st==4))st=1;
         const int g=group[std::clamp(st,0,12)];
-        const int bars=1<<(std::clamp(getInt(ix(0,LENGTH)),1,6)-1),beats=bars*4,segs=std::min(beats,32),per=beats/segs;
-        const int layout=segs==4?0:segs==8?1:segs==16?2:3;
-        const int beat=(g==2||g==3||g==5)?std::clamp(int(getNormalised(ix(0,PROGRESS))*float(beats)),0,beats-1):0;
-        const int cur=beat/per,pp=32/segs;   // pieces per segment
-        for(int k=0;k<32;++k){   // piece k = colour*2 + (1 if it ends its segment)
-            const int sg=k/pp;int v=0;
-            if(g==1||g==4)v=g;else if(g==2||g==3||g==5)v=sg<=cur?g:0;
-            telemetry(LOOPER_SEG+k,float(v*2+(k%pp==pp-1)));
+        // RC-600 style: the circle is the whole loop, one segment per quarter note (128 pieces grouped: 1 bar = 32
+        // pieces a beat .. 32 bars = 1), each bar its own colour (4 colours in turn); beats passed lit, the rest
+        // dim, the current beat flashing for the first half of each beat. Piece frame: 0/1 dark, else
+        // 2 + (colour*3 + level)*2 + end (level 0 dim, 1 lit, 2 flash; end = the piece ends a beat: gap).
+        const int bars=1<<(std::clamp(getInt(ix(0,LENGTH)),1,6)-1),beats=bars*4,pp=128/beats;
+        const bool moving=g==2||g==3||g==5;
+        const float at=moving?std::clamp(getNormalised(ix(0,PROGRESS)),0.f,0.99999f)*float(beats):0.f;
+        const int beat=int(at);const bool flash=at-float(beat)<0.5f;
+        for(int k=0;k<128;++k){
+            const int sg=k/pp,end=k%pp==pp-1,col=(sg/4)%4;
+            int lvl=-1;   // dark
+            if(g==1||g==4)lvl=0;
+            else if(moving)lvl=sg<beat?1:sg==beat?(flash?2:1):0;
+            telemetry(LOOPER_SEG+k,float(lvl<0?end:2+(col*3+lvl)*2+end));
         }
-        telemetry(LOOPER_LAYOUT,float(layout));
+        telemetry(LOOPER_LAYOUT,0.f);
         telemetry(LOOPER_STATE,float(g));
-        telemetry(LOOPER_POS,float(beat));
+        telemetry(LOOPER_POS,float(std::min(beat,127)));
         char t[32];
-        if(g==2||g==3||g==5)std::snprintf(t,sizeof t,"%d.%d  /  %d BAR%s",beat/4+1,beat%4+1,bars,bars>1?"S":"");
+        if(moving)std::snprintf(t,sizeof t,"%d.%d  /  %d BAR%s",beat/4+1,beat%4+1,bars,bars>1?"S":"");
         else std::snprintf(t,sizeof t,"%d BAR%s",bars,bars>1?"S":"");
         posText_=t;
     }
@@ -216,6 +222,11 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
             }
     }
 ''' + proc + "        footswitches();\n        panelButtons();\n        followRecording(ctx.transport);\n        rings();\n", 1)
+# upstream tells the host about parameter changes only for the first 4 x 32 = 128 parameters; our ring's pieces are
+# 126..253, so most of them never repainted on the MPC (the ring "moved the wrong way", fw311t): 8 banks = 256
+nt = "std::array<std::atomic<unsigned>,4> notify_{};"
+assert s.count(nt) == 1, "port.py: upstream changed (notify_ banks)"
+s = s.replace(nt, "std::array<std::atomic<unsigned>,8> notify_{};")
 p.write_text(s)
 # the 2-loop LOOPS tab with round track displays (page/two_loop_main.py) in place of upstream's four columns; the
 # other tabs show loops 1-2 only (the engine keeps four; the footswitch Cycle wraps at 2)
@@ -232,8 +243,9 @@ m = m[:c] + tail
 # upstream's preview pictures draw its four columns: ours draws the 2-loop tab (build/UI-preview.png)
 a = m.index("# Offline visual preview"); b = m.index("print('Generated physical-material four-loop UI:',S)")
 m = m[:a] + '''preview=main.copy()
-for k in range(32):   # a 4-bar loop playing at bar 2 beat 3 (segment 6 of 16: 2 pieces each)
- strip=Image.open(S/f'seg_{k}.png');f=(3 if k//2<=6 else 0)*2+(k%2);_,(bx,by,bw,bh)=seg_box[k]
+for k in range(128):   # a 4-bar loop playing at bar 2 beat 3 (beat 6 of 16, flashing: 8 pieces a beat)
+ sg=k//8;lvl=1 if sg<6 else 2 if sg==6 else 0;f=2+((sg//4)%4*3+lvl)*2+(k%8==7)
+ strip=Image.open(S/f'seg_{k}.png');_,(bx,by,bw,bh)=seg_box[k]
  fr=strip.crop((0,f*bh,bw,(f+1)*bh));preview.paste(fr,(RX+bx,RY+by),fr)
 pd=ImageDraw.Draw(preview);text(pd,(RX+RING/2,RY+160),'PLAY',44,GREEN,'mm');text(pd,(RX+RING/2,RY+220),'2.3  /  4 BARS',24,MUTED,'mm')
 for fname,px,py in [('oldub_off.png',X,222),('mtstop_off.png',X+320,217),('olundo_off.png',X,330),('olclear_off.png',X+270,330),('olwarp_off.png',X,420),('mpcbuttons_on.png',X+220,420),('save_off.png',1015,11)]+[(f'oln_{c}_{"on" if c==2 else "off"}.png',X+c*110,132) for c in range(6)]:
@@ -246,11 +258,11 @@ ms.write_text(m)
 # tools/direct_midi.h next to the source (both our build and upstream's Makefile find it there)
 import shutil
 shutil.copy(pathlib.Path(__file__).resolve().parent.parent / "tools/direct_midi.h", p.parent / "direct_midi.h")
-# our Follow MPC Buttons + 35 ring parameters make 158: upstream's integration test counts them
+# our Follow MPC Buttons + 131 ring parameters make 254: upstream's integration test counts them
 t = p.parent.parent / "tests/integration_test.cpp"
 tt = t.read_text()
 assert tt.count("plugin.numParams()==122") == 1, "port.py: upstream changed (integration_test param count)"
-t.write_text(tt.replace("plugin.numParams()==122", "plugin.numParams()==158"))
+t.write_text(tt.replace("plugin.numParams()==122", "plugin.numParams()==254"))
 # glibc here marks nice() warn_unused_result; upstream builds with -Werror, so a (void) cast still fails: drop -Werror
 m = p.parent.parent / "Makefile"
 m.write_text(m.read_text().replace(" -Werror", ""))

@@ -37,7 +37,9 @@ typedef struct { double samplePos, sampleRate, nanoSeconds, ppqPos, tempo, barSt
                  int32_t timeSigNumerator, timeSigDenominator, smpteOffset, smpteFrameRate, samplesToNextClock, flags; } TimeInfo;
 static TimeInfo ti;
 static int timeon, tplaying, trecording;
+static volatile int told_high;   /* the host was told about a ring piece past parameter 127 (upstream told only 0..127) */
 static intptr_t host(AEffect *e, int32_t op, int32_t i, intptr_t v, void *p, float o) {
+    if (op == 0 && i >= 160 && i < 254) told_high = 1;   /* audioMasterAutomate */
     (void)e; (void)i; (void)v; (void)p; (void)o;
     if (op == 7 && timeon) {   /* audioMasterGetTime */
         ti.sampleRate = 44100; ti.tempo = 120; ti.ppqPos = ti.samplePos / 44100 * 2; ti.barStartPos = floor(ti.ppqPos / 4) * 4;
@@ -111,9 +113,8 @@ int main(int argc, char **argv) {
     fx->setParameter(fx, 18, 1.0f / 6);
     run(0.5);
     enum { CYCLE = 106, PLAY, REC, STOP, UNDO, REDO, CLEAR, ALL };
-    enum { LAYOUT = 123, LSTATE = 124, POS = 125, SEG = 126 };
+    enum { LSTATE = 124, POS = 125, SEG = 126 };
     expect(0, "EMPTY", "start");
-    if (param_int(LAYOUT, 3) != 0) { fails++; printf("FAIL  ring layout %d for 1 bar (want 0: 4 segments)\n", param_int(LAYOUT, 3)); }
     if (param_int(110, 2) != 2 || param_int(102, 1) != 1) { fails++; printf("FAIL  not synced (quantize / sync)\n"); }
     press(1, REC); press(1, PLAY); run(0.3); expect(0, "EMPTY", "Record + Play on ch 1 (rig is on ch 5)");
     press(5, PLAY); run(0.3); expect(0, "EMPTY", "Play alone on an empty loop");
@@ -124,12 +125,19 @@ int main(int argc, char **argv) {
     waitfor("DUB", 3, "the 1-bar take (into overdub)");
     press(5, REC); run(0.5); expect(0, "PLAY", "Record in overdub (overdub off)");
     run(0.6);
-    { int lit = 0, ends = 0, bad = 0;   /* 1 bar: 4 segments of 8 pieces; piece = colour*2 + end */
-      for (int k = 0; k < 32; k++) { int v = param_int(SEG + k, 11); lit += v / 2 == 3; ends += v % 2;
-        if (v / 2 != param_int(SEG + k / 8 * 8, 11) / 2) bad++; }
-      printf("%s  %d of 32 pieces green while playing, %d segment ends (want 4), %d split segments\n",
-             lit >= 8 && ends == 4 && !bad ? "PASS" : "FAIL", lit, ends, bad);
-      if (lit < 8 || ends != 4 || bad) fails++; }
+    { int lit = 0, ends = 0, bad = 0;   /* 1 bar: 4 beats of 32 pieces; frame 2 + (colour*3 + level)*2 + end */
+      for (int k = 0; k < 128; k++) { int v = param_int(SEG + k, 25); ends += v % 2;
+        if (v >= 2) { lit += (v - 2) / 2 % 3 >= 1; if ((v - 2) / 6 != 0) bad++; } }
+      printf("%s  1 bar playing: %d of 128 pieces lit, %d beats on the ring (want 4), %d not in bar 1's colour\n",
+             lit >= 32 && ends == 4 && !bad ? "PASS" : "FAIL", lit, ends, bad);
+      if (lit < 32 || ends != 4 || bad) fails++; }
+    { int seen[4] = {0}, flash = 0, steady = 0;   /* over one bar: every beat comes round, the current one flashes */
+      for (int i = 0; i < 40; i++) { run(0.05); int b = param_int(POS, 127); if (b < 4) seen[b] = 1;
+        int v = param_int(SEG + b * 32, 25); if (v >= 2) { int l = (v - 2) / 2 % 3; flash += l == 2; steady += l == 1; } }
+      int n = seen[0] + seen[1] + seen[2] + seen[3];
+      printf("%s  beats seen %d of 4, current beat flashing %d / steady %d samples\n", n == 4 && flash && steady ? "PASS" : "FAIL", n, flash, steady);
+      if (n != 4 || !flash || !steady) fails++; }
+    printf("%s  the host is told when ring pieces past parameter 127 change\n", told_high ? "PASS" : "FAIL"); if (!told_high) fails++;
     press(5, REC); run(0.5); expect(0, "DUB", "Record while playing (overdub on)");
     press(5, PLAY); run(0.5); expect(0, "PLAY", "Play in overdub (overdub off)");
     press(5, STOP); run(0.3); expect(0, "STOP", "Stop");
@@ -142,15 +150,17 @@ int main(int argc, char **argv) {
     press(5, ALL); run(0.5); expect(0, "STOP", "All (something playing: all stop)");
     press(5, ALL); run(0.5); expect(0, "PLAY", "All again (all play)");
     fx->setParameter(fx, 18, 4.0f / 6); run(0.3);   /* 8 bars: 32 segments */
-    if (param_int(LAYOUT, 3) != 3) { fails++; printf("FAIL  ring layout %d for 8 bars (want 3)\n", param_int(LAYOUT, 3)); }
-    else printf("PASS  ring layout 32 segments for 8 bars\n");
-    { int ends = 0; for (int k = 0; k < 32; k++) ends += param_int(SEG + k, 11) % 2;
-      printf("%s  8 bars: %d segments on the ring (want 32)\n", ends == 32 ? "PASS" : "FAIL", ends); if (ends != 32) fails++; }
+    { int ends = 0, c1 = param_int(SEG + 16, 25); for (int k = 0; k < 128; k++) ends += param_int(SEG + k, 25) % 2;
+      int ok = ends == 32 && (c1 < 2 || (c1 - 2) / 6 == 1);   /* 4 pieces a beat; bar 2 (piece 16) in colour 2 */
+      printf("%s  8 bars: %d beats on the ring (want 32), bar 2 colour ok %d\n", ok ? "PASS" : "FAIL", ends, ok); if (!ok) fails++; }
+    fx->setParameter(fx, 18, 1.0f); run(0.3);   /* 32 bars: 128 beats */
+    { int ends = 0; for (int k = 0; k < 128; k++) ends += param_int(SEG + k, 25) % 2;
+      printf("%s  32 bars: %d beats on the ring (want 128)\n", ends == 128 ? "PASS" : "FAIL", ends); if (ends != 128) fails++; }
     fx->setParameter(fx, 18, 0); run(0.3);   /* Free is not offered: back to 4 bars */
     if (param_int(18, 6) != 3) { fails++; printf("FAIL  Length %d after Free (want 3: 4 bars)\n", param_int(18, 6)); }
     else printf("PASS  Free length turned into 4 bars\n");
-    { int ends = 0; for (int k = 0; k < 32; k++) ends += param_int(SEG + k, 11) % 2;
-      printf("%s  4 bars: %d segments on the ring (want 16)\n", ends == 16 ? "PASS" : "FAIL", ends); if (ends != 16) fails++; }
+    { int ends = 0; for (int k = 0; k < 128; k++) ends += param_int(SEG + k, 25) % 2;
+      printf("%s  4 bars: %d beats on the ring (want 16)\n", ends == 16 ? "PASS" : "FAIL", ends); if (ends != 16) fails++; }
     fx->setParameter(fx, 18, 1.0f / 6); run(0.3);
     press(5, CLEAR); run(0.5); expect(0, "EMPTY", "Clear loop 1");
     f = fopen(path, "w"); fprintf(f, "0\n"); fclose(f);   /* 0dd Rig on Omni: any channel */
