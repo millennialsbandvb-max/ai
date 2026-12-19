@@ -41,6 +41,7 @@ assert s.count(top) == 1, "port.py: upstream changed (enum)"
 s = s.replace(top, '''extern "C" int mpc_ext_midi_read(unsigned* pos,unsigned char msg[3]) __attribute__((weak,visibility("default")));
 extern "C" int mpc_panel_midi_read(unsigned* pos,unsigned char msg[3]) __attribute__((weak,visibility("default")));
 #include <glob.h>
+#include <unistd.h>
 #include "direct_midi.h"   // (tools/: the controllers read directly when the add-on isn't in MPC)
 #define LOOPER_FOOT_CC 106
 #define LOOPER_FOLLOW (StartRecordFirst+4)
@@ -110,8 +111,31 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
         mpcCountIn_.store(v);
     }
     bool countInOn(){const int m=getInt(LOOPER_COUNTIN);if(m==1)return true;if(m==2)return false;const int v=mpcCountIn_.load();return v!=0;}
+    // transport log (what the MPC reports around a recording, for count-in questions): the audio thread fills a ring,
+    // the worker appends it to <first writable drive>/mpc-looper-transport.txt (else internal storage), up to 400 KB
+    struct TLog{double ppq,barStart,bpm;unsigned block;char kind,play,rec,st;};
+    std::array<TLog,4096> tlogs_{};std::atomic<unsigned> tlogHead_{0};unsigned tlogTail_=0,tlogBlock_=0;int tlogLeft_=0;bool tlogFire_=false;
+    void tlog(const mpc::Transport& t,char k){
+        if(tlogFire_){tlogFire_=false;if(k!='F')tlog(t,'F');}
+        const unsigned h=tlogHead_.load(std::memory_order_relaxed);
+        tlogs_[h%tlogs_.size()]={t.ppqValid?t.ppqPos:-9999.,t.barStartPpq,t.bpm,tlogBlock_,k,char(t.playing?'P':'-'),char(t.recording?'R':'-'),char('0'+std::clamp(getInt(ix(0,STATUS)),0,9))};
+        tlogHead_.store(h+1,std::memory_order_release);}
+    void tlogFlush(){
+        const unsigned h=tlogHead_.load(std::memory_order_acquire);if(h==tlogTail_)return;
+        if(h-tlogTail_>tlogs_.size())tlogTail_=h-unsigned(tlogs_.size());
+        std::string path;if(const char* e=std::getenv("LOOPER_LOG"))path=e;
+        else{glob_t g{};if(::glob("/media/*",GLOB_ONLYDIR,nullptr,&g)==0)for(size_t i=0;i<g.gl_pathc&&path.empty();++i){
+                std::string d=g.gl_pathv[i];if(d.find("az01-internal")==std::string::npos&&::access(d.c_str(),W_OK)==0)path=d+"/mpc-looper-transport.txt";}
+            globfree(&g);if(path.empty())path=root_+"/mpc-looper-transport.txt";}
+        {std::error_code ec;if(std::filesystem::file_size(path,ec)>400000&&!ec){tlogTail_=h;return;}}
+        if(FILE* f=std::fopen(path.c_str(),"a")){
+            for(;tlogTail_!=h;++tlogTail_){const TLog& e=tlogs_[tlogTail_%tlogs_.size()];
+                std::fprintf(f,"%c block %u ppq %.4f barStart %.3f bpm %.2f %c%c looper %c%s\\n",e.kind,e.block,e.ppq,e.barStart,e.bpm,e.play,e.rec,e.st,
+                    e.kind=='R'?"  <- MPC recording on":e.kind=='r'?"  <- MPC recording off":e.kind=='F'?"  <- looper starts its take/overdub":e.kind=='J'?"  <- position jumped back":"");}
+            std::fclose(f);}else tlogTail_=h;
+    }
     int cntAct_=0;bool cntNeg_=false,cntFrozen_=false,quantOff_=false,quantBack_=false;double cntAt_=0,cntLast_=0;int cntBlocks_=0;
-    void cntFire(int st){const int a=cntAct_;cntAct_=0;quantOff_=true;
+    void cntFire(int st){tlogFire_=true;const int a=cntAct_;cntAct_=0;quantOff_=true;
         if(a==1&&(st==F_EMPTY||st==F_ARMED)){set(RecAction,0);mark(RecAction);footSend(0,REC);}
         else if(a==2&&(st==F_PLAY||st==F_STOP))footSend(0,DUB);
         footArm_[0]=false;}
@@ -123,6 +147,8 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
         const bool rec=t.recording&&t.playing;
         const int st=getInt(ix(0,STATUS));
         const double bar=double(std::clamp(t.timeSigNumerator,1,32))*4/std::clamp(t.timeSigDenominator,1,32);
+        if(rec!=hostRec_){tlogLeft_=1400;tlog(t,rec?'R':'r');}   // ~16 s of the transport after each edge, for the log
+        else if(tlogLeft_>0&&--tlogLeft_%4==0)tlog(t,cntAct_?'w':'.');
         if(rec&&!hostRec_){   // the MPC started recording: first take (then overdub on), or overdub, after a count-in
             footArm_[0]=false;cntAct_=0;
             if(st==F_EMPTY){cntAct_=1;footArm_[0]=true;}
@@ -134,7 +160,9 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
             if(q<-1e-6)cntNeg_=true;
             if(std::fabs(q-cntLast_)<1e-9)cntFrozen_=true;
             const bool moving=q>cntLast_+1e-9;
-            if(cntNeg_){if(q>=-1e-6)cntFire(st);}   // count-in before 0: start as it passes 0
+            if(q<cntLast_-1e-3&&!cntNeg_){tlog(t,'J');cntFire(st);}   // the position jumped back: the count-in ran
+            //   forward from the start and recording begins at the start again (fw311w was a bar late on the device)
+            else if(cntNeg_){if(q>=-1e-6)cntFire(st);}   // count-in before 0: start as it passes 0
             else if(cntFrozen_){if(moving)cntFire(st);}   // count-in while the position stood still
             else if(!countInOn()){if(moving)cntFire(st);}   // no count-in: start now
             else if(q>=cntAt_+bar-1e-6)cntFire(st);   // count-in in the position: one bar after the start
@@ -274,7 +302,7 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
                 set(any?AllStop:AllPlay,1);mark(any?AllStop:AllPlay);break;}
             }
     }
-''' + proc + "        footswitches();\n        panelButtons();\n        followRecording(ctx.transport);\n        rings();\n", 1)
+''' + proc + "        ++tlogBlock_;\n        footswitches();\n        panelButtons();\n        followRecording(ctx.transport);\n        rings();\n", 1)
 # upstream tells the host about parameter changes only for the first 4 x 32 = 128 parameters; our ring's pieces are
 # 126..253, so most of them never repainted on the MPC (the ring "moved the wrong way", fw311t): 8 banks = 256
 nt = "std::array<std::atomic<unsigned>,4> notify_{};"
@@ -282,7 +310,7 @@ assert s.count(nt) == 1, "port.py: upstream changed (notify_ banks)"
 s = s.replace(nt, "std::array<std::atomic<unsigned>,8> notify_{};")
 nw = "            lastNotifiedBlock=block;\n"   # the worker's loop (every 50 ms): MPC's Count-In setting
 assert s.count(nw) == 1, "port.py: upstream changed (worker loop)"
-s = s.replace(nw, nw + "            mpcCountInPoll();\n")
+s = s.replace(nw, nw + "            mpcCountInPoll();\n            tlogFlush();\n")
 p.write_text(s)
 # the 2-loop LOOPS tab with round track displays (page/two_loop_main.py) in place of upstream's four columns; the
 # other tabs show loops 1-2 only (the engine keeps four; the footswitch Cycle wraps at 2)

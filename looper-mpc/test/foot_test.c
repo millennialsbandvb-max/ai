@@ -95,6 +95,7 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof path, "%s/data", argv[2]); setenv("MPC_PLUGIN_FOLDER", path, 1);
     static char settings[1024];   /* the MPC's settings file (no Count-In entry until the MPC test) */
     snprintf(settings, sizeof settings, "%s/MPC.settings", argv[2]); setenv("LOOPER_MPC_SETTINGS", settings, 1); unlink(settings);
+    snprintf(path, sizeof path, "%s/transport.txt", argv[2]); setenv("LOOPER_LOG", path, 1); unlink(path);
     snprintf(path, sizeof path, "%s/rig-ch", argv[2]); setenv("LOOPER_RIG_CH", path, 1);
     FILE *f = fopen(path, "w"); fprintf(f, "5\n"); fclose(f);   /* 0dd Rig on MIDI Ch 5 */
     /* MPC's buttons as the remote learned them (made-up codes: notes with a 0-velocity release, a CC, a note-off) */
@@ -227,7 +228,17 @@ int main(int argc, char **argv) {
     { FILE *g = fopen(settings, "w"); fprintf(g, "<PROPERTIES>\n  <VALUE name=\"metronomeCountIn\" val=\"2\"/>\n</PROPERTIES>\n"); fclose(g); }
     run(4.0); ti.samplePos = 88200.0 * 32; trecording = 1; run(1.0); expect(0, "EMPTY", "MPC's Count-In Record + Play (waiting)");
     waitfor("REC", 2, "MPC's Count-In Record + Play"); CNT_START("Count In = MPC, MPC's Record + Play", 132);
+    trecording = 0; run(0.6); press(9, CLEAR); run(0.5);
+    /* the count-in runs forward from the start, then the position jumps back to the start (the device, fw311w) */
+    ti.samplePos = 88200.0 * 36; trecording = 1; run(1.9); expect(0, "EMPTY", "a count-in running forward from the start");
+    { double back = ti.ppqPos; for (int i = 0; i < 40 && ti.ppqPos + 2 * 256.0 / 44100 * 2 < 148; i++) run(0.006); back = ti.ppqPos;
+      ppqoff -= 4; printf("INFO  position jumps back %.2f -> %.2f\n", back, back - 4); }
+    waitfor("REC", 0.3, "the position jumping back to the start"); CNT_START("count-in, then jump back", 144);
+    printf("INFO  loop length %d bar(s)\n", 1 << (param_int(18, 6) - 1));
+    waitfor("DUB", (1 << (param_int(18, 6) - 1)) * 2.0 + 0.6, "the take after the jump (into overdub)");
     trecording = 0; tplaying = 0; run(1.0);
+    { char cmd[1200]; snprintf(cmd, sizeof cmd, "grep -q 'jumped back' '%s'", getenv("LOOPER_LOG"));
+      int ok = system(cmd) == 0; printf("%s  transport log written\n", ok ? "PASS" : "FAIL"); if (!ok) fails++; }
     fx->dispatcher(fx, effMainsChanged, 0, 0, 0, 0);
     fx->dispatcher(fx, effClose, 0, 0, 0, 0);
     printf("%s (%d failures)\n", fails ? "FAILED" : "all passed", fails);
