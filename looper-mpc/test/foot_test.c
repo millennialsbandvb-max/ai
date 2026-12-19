@@ -93,6 +93,8 @@ int main(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "usage: foot_test <plugin.so> <scratch dir>\n"); return 2; }
     char path[1024];
     snprintf(path, sizeof path, "%s/data", argv[2]); setenv("MPC_PLUGIN_FOLDER", path, 1);
+    static char settings[1024];   /* the MPC's settings file (no Count-In entry until the MPC test) */
+    snprintf(settings, sizeof settings, "%s/MPC.settings", argv[2]); setenv("LOOPER_MPC_SETTINGS", settings, 1); unlink(settings);
     snprintf(path, sizeof path, "%s/rig-ch", argv[2]); setenv("LOOPER_RIG_CH", path, 1);
     FILE *f = fopen(path, "w"); fprintf(f, "5\n"); fclose(f);   /* 0dd Rig on MIDI Ch 5 */
     /* MPC's buttons as the remote learned them (made-up codes: notes with a 0-velocity release, a CC, a note-off) */
@@ -214,8 +216,17 @@ int main(int argc, char **argv) {
     trecording = 0; run(0.6); press(9, CLEAR); run(0.5);
     ti.samplePos = 88200.0 * 20; trecording = 1; run(0.8); trecording = 0; run(2.0);
     expect(0, "EMPTY", "MPC stopped during the count-in (nothing recorded)");
-    fx->setParameter(fx, 254, 0); run(0.2);   /* Count In off: the take starts at once */
+    fx->setParameter(fx, 254, 1.0f); run(0.2);   /* Count In Off: the take starts at once */
     ti.samplePos = 88200.0 * 24; trecording = 1; waitfor("REC", 0.5, "Count In off"); CNT_START("Count In off", 96);
+    trecording = 0; run(0.6); press(9, CLEAR); run(0.5);
+    /* Count In = MPC: follows the MPC's own setting in MPC.settings (metronomeCountIn) */
+    fx->setParameter(fx, 254, 0.0f);
+    { FILE *g = fopen(settings, "w"); fprintf(g, "<PROPERTIES>\n  <VALUE name=\"metronomeCountIn\" val=\"0\"/>\n</PROPERTIES>\n"); fclose(g); }
+    run(4.0); ti.samplePos = 88200.0 * 28; trecording = 1; waitfor("REC", 0.5, "MPC's Count-In Off"); CNT_START("Count In = MPC, MPC's Off", 112);
+    trecording = 0; run(0.6); press(9, CLEAR); run(0.5);
+    { FILE *g = fopen(settings, "w"); fprintf(g, "<PROPERTIES>\n  <VALUE name=\"metronomeCountIn\" val=\"2\"/>\n</PROPERTIES>\n"); fclose(g); }
+    run(4.0); ti.samplePos = 88200.0 * 32; trecording = 1; run(1.0); expect(0, "EMPTY", "MPC's Count-In Record + Play (waiting)");
+    waitfor("REC", 2, "MPC's Count-In Record + Play"); CNT_START("Count In = MPC, MPC's Record + Play", 132);
     trecording = 0; tplaying = 0; run(1.0);
     fx->dispatcher(fx, effMainsChanged, 0, 0, 0, 0);
     fx->dispatcher(fx, effClose, 0, 0, 0, 0);

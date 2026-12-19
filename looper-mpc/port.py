@@ -40,6 +40,7 @@ top = "enum { Reserved,"
 assert s.count(top) == 1, "port.py: upstream changed (enum)"
 s = s.replace(top, '''extern "C" int mpc_ext_midi_read(unsigned* pos,unsigned char msg[3]) __attribute__((weak,visibility("default")));
 extern "C" int mpc_panel_midi_read(unsigned* pos,unsigned char msg[3]) __attribute__((weak,visibility("default")));
+#include <glob.h>
 #include "direct_midi.h"   // (tools/: the controllers read directly when the add-on isn't in MPC)
 #define LOOPER_FOOT_CC 106
 #define LOOPER_FOLLOW (StartRecordFirst+4)
@@ -63,7 +64,7 @@ s = s.replace(addp, addp + '''        addParam(mpc::boolParam("follow_mpc","Foll
             addParam(ro(mpc::choiceParam("ring_state","Looper",{"EMPTY","ARMED","REC","PLAY","STOP","DUB"},0)));
             addParam(ro(mpc::intParam("ring_pos","Position",0,127,0)));
             for(int k=0;k<128;++k)addParam(ro(mpc::intParam(("ring_seg"+std::to_string(k+1)).c_str(),("Seg "+std::to_string(k+1)).c_str(),0,25,0)));
-            addParam(mpc::boolParam("count_in","Count In",true));   // (ours: LOOPER_COUNTIN, after the ring)
+            addParam(mpc::choiceParam("count_in","Count In",{"MPC","On","Off"},0));   // (ours: LOOPER_COUNTIN, after the ring)
         }
 ''', 1)
 fv = "    bool formatValue(int index,float value,std::string& out) override {\n"
@@ -86,6 +87,29 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
     // negative position, or one that stands still, the take starts as it passes 0 / starts moving; if it moves
     // forward from the start, Count In (our param, default on) skips one bar. The take then starts with no grid
     // wait (quantOff_: Quantize Off for that block), so it lands on the bar the MPC records from.
+    // Count In = MPC (default): the MPC's own Count-In setting (Off / Record / Record + Play, saved as metronomeCountIn
+    // in MPC.settings; read by the worker thread every second; -1 = not found, then count-in is assumed on)
+    std::atomic<int> mpcCountIn_{-1};unsigned cntPoll_=0;
+    void mpcCountInPoll(){
+        if(cntPoll_++%20)return;
+        const char* env=std::getenv("LOOPER_MPC_SETTINGS");
+        std::string path=env?env:"";
+        if(!env){glob_t g{};if(::glob("/media/az01-internal/Settings/*/MPC.settings",0,nullptr,&g)==0&&g.gl_pathc)path=g.gl_pathv[0];globfree(&g);}
+        int v=-1;
+        if(FILE* f=path.empty()?nullptr:std::fopen(path.c_str(),"rb")){
+            std::string all;char b[8192];size_t n;while((n=std::fread(b,1,sizeof b,f))>0&&all.size()<(8u<<20))all.append(b,n);std::fclose(f);
+            size_t at=all.find("metronomeCountIn");
+            if(at!=std::string::npos){std::string w=all.substr(at+16,80);
+                for(size_t i=0;i<w.size();++i){char c=w[i];
+                    if(c>='0'&&c<='9'){v=c=='0'?0:1;break;}
+                    if(!w.compare(i,3,"Off")||!w.compare(i,3,"off")){v=0;break;}
+                    if(!w.compare(i,3,"Rec")||!w.compare(i,3,"rec")){v=1;break;}
+                    if(!w.compare(i,4,"true")){v=1;break;}
+                    if(!w.compare(i,5,"false")){v=0;break;}}}
+        }
+        mpcCountIn_.store(v);
+    }
+    bool countInOn(){const int m=getInt(LOOPER_COUNTIN);if(m==1)return true;if(m==2)return false;const int v=mpcCountIn_.load();return v!=0;}
     int cntAct_=0;bool cntNeg_=false,cntFrozen_=false,quantOff_=false,quantBack_=false;double cntAt_=0,cntLast_=0;int cntBlocks_=0;
     void cntFire(int st){const int a=cntAct_;cntAct_=0;quantOff_=true;
         if(a==1&&(st==F_EMPTY||st==F_ARMED)){set(RecAction,0);mark(RecAction);footSend(0,REC);}
@@ -112,7 +136,7 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
             const bool moving=q>cntLast_+1e-9;
             if(cntNeg_){if(q>=-1e-6)cntFire(st);}   // count-in before 0: start as it passes 0
             else if(cntFrozen_){if(moving)cntFire(st);}   // count-in while the position stood still
-            else if(!getBool(LOOPER_COUNTIN)){if(moving)cntFire(st);}   // no count-in: start now
+            else if(!countInOn()){if(moving)cntFire(st);}   // no count-in: start now
             else if(q>=cntAt_+bar-1e-6)cntFire(st);   // count-in in the position: one bar after the start
             if(cntBlocks_>20000)cntFire(st);   // (never wait forever)
             cntLast_=q;
@@ -256,6 +280,9 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
 nt = "std::array<std::atomic<unsigned>,4> notify_{};"
 assert s.count(nt) == 1, "port.py: upstream changed (notify_ banks)"
 s = s.replace(nt, "std::array<std::atomic<unsigned>,8> notify_{};")
+nw = "            lastNotifiedBlock=block;\n"   # the worker's loop (every 50 ms): MPC's Count-In setting
+assert s.count(nw) == 1, "port.py: upstream changed (worker loop)"
+s = s.replace(nw, nw + "            mpcCountInPoll();\n")
 p.write_text(s)
 # the 2-loop LOOPS tab with round track displays (page/two_loop_main.py) in place of upstream's four columns; the
 # other tabs show loops 1-2 only (the engine keeps four; the footswitch Cycle wraps at 2)
@@ -277,7 +304,7 @@ for k in range(128):   # a 4-bar loop playing at bar 2 beat 3 (beat 6 of 16, fla
  strip=Image.open(S/f'seg_{k}.png');_,(bx,by,bw,bh)=seg_box[k]
  fr=strip.crop((0,f*bh,bw,(f+1)*bh));preview.paste(fr,(RX+bx,RY+by),fr)
 pd=ImageDraw.Draw(preview);text(pd,(RX+RING/2,RY+160),'PLAY',44,GREEN,'mm');text(pd,(RX+RING/2,RY+220),'2.3  /  4 BARS',24,MUTED,'mm')
-for fname,px,py in [('oldub_off.png',X,222),('mtstop_off.png',X+320,217),('olundo_off.png',X,330),('olclear_off.png',X+270,330),('olwarp_off.png',X,420),('mpcbuttons_on.png',X+220,420),('countin_on.png',X+460,420),('save_off.png',1015,11)]+[(f'oln_{c}_{"on" if c==2 else "off"}.png',X+c*110,132) for c in range(6)]:
+for fname,px,py in [('oldub_off.png',X,222),('mtstop_off.png',X+320,217),('olundo_off.png',X,330),('olclear_off.png',X+270,330),('olwarp_off.png',X,420),('mpcbuttons_on.png',X+155,420),('cnt_0_on.png',X+385,420),('cnt_1_off.png',X+480,420),('cnt_2_off.png',X+575,420),('save_off.png',1015,11)]+[(f'oln_{c}_{"on" if c==2 else "off"}.png',X+c*110,132) for c in range(6)]:
  im=assets[fname];preview.paste(im,(px,py),im if im.mode=='RGBA' else None)
 preview.paste(fader.crop((0,60*150,60,61*150)),(1170,222))
 text(pd,(390,16),'120.0',25);text(pd,(850,19),'READY',19)
