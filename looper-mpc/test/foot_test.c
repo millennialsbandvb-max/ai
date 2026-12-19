@@ -32,8 +32,19 @@ static void panel(int st, int d1, int d2) { pring[phead % 256][0] = (unsigned ch
                                             pring[phead % 256][2] = (unsigned char)d2; phead++; }
 static void cc(int ch, int num, int val) { ring[head % 256][0] = (unsigned char)(0xb0 | (ch - 1)); ring[head % 256][1] = (unsigned char)num;
                                            ring[head % 256][2] = (unsigned char)val; head++; }
+/* the MPC's transport (VstTimeInfo), answered only once the test turns it on: playing / recording at 120 BPM */
+typedef struct { double samplePos, sampleRate, nanoSeconds, ppqPos, tempo, barStartPos, cycleStartPos, cycleEndPos;
+                 int32_t timeSigNumerator, timeSigDenominator, smpteOffset, smpteFrameRate, samplesToNextClock, flags; } TimeInfo;
+static TimeInfo ti;
+static int timeon, tplaying, trecording;
 static intptr_t host(AEffect *e, int32_t op, int32_t i, intptr_t v, void *p, float o) {
     (void)e; (void)i; (void)v; (void)p; (void)o;
+    if (op == 7 && timeon) {   /* audioMasterGetTime */
+        ti.sampleRate = 44100; ti.tempo = 120; ti.ppqPos = ti.samplePos / 44100 * 2; ti.barStartPos = floor(ti.ppqPos / 4) * 4;
+        ti.timeSigNumerator = 4; ti.timeSigDenominator = 4;
+        ti.flags = (tplaying ? 2 : 0) | (trecording ? 8 : 0) | 512 | 1024 | 2048 | 8192;
+        return (intptr_t)&ti;
+    }
     return op == 1 ? 2400 : 0;   /* audioMasterVersion */
 }
 static AEffect *fx;
@@ -44,6 +55,7 @@ static void run(double sec) {   /* a tone in, real time-ish (the looper's disk w
     for (int b = 0; b < (int)(sec * 44100 / 256); b++) {
         for (int k = 0; k < 256; k++) { bl[k] = br[k] = 0.3f * (float)sin(ph); ph += 2 * M_PI * 220 / 44100; }
         fx->processReplacing(fx, in, out, 256);
+        if (tplaying) ti.samplePos += 256;
         usleep(2000);
     }
 }
@@ -57,6 +69,11 @@ static void expect(int loop, const char *want, const char *what) {
     if (!ok) fails++;
     printf("%s  L%d %s after %s\n", ok ? "PASS" : "FAIL", loop + 1, s, what);
 }
+static void waitfor(const char *want, double timeout, const char *what) {   /* (the bar grid: takes start on a bar) */
+    for (double t = 0; t < timeout && strcmp(state(0), want); t += 0.05) run(0.05);
+    expect(0, want, what);
+}
+static int param_int(int i, int max) { return (int)lrintf(fx->getParameter(fx, i) * max); }
 static void selected(int want, const char *what) {
     int n = (int)lrintf(fx->getParameter(fx, 51) * 3), ok = n == want;
     if (!ok) fails++;
@@ -90,55 +107,55 @@ int main(int argc, char **argv) {
     fx->dispatcher(fx, effSetSampleRate, 0, 0, 0, 44100);
     fx->dispatcher(fx, effSetBlockSize, 0, 256, 0, 0);
     fx->dispatcher(fx, effMainsChanged, 0, 1, 0, 0);
-    /* (no quantize, free length on loops 1-2: each press acts at once, as with Quantize Off on the page) */
-    for (int l = 0; l < 4; l++) { fx->setParameter(fx, 110 + l, 0); fx->setParameter(fx, 18 + 10 * l, 0); }
-    fx->setParameter(fx, 51, 0);   /* (setting a loop's Length selects it, as on the page: back to loop 1) */
+    /* one looper, always synced: 1-bar takes (2 s at 120 BPM), starting on the bar */
+    fx->setParameter(fx, 18, 1.0f / 6);
     run(0.5);
     enum { CYCLE = 106, PLAY, REC, STOP, UNDO, REDO, CLEAR, ALL };
+    enum { LAYOUT = 123, LSTATE = 124, POS = 125, SEG = 126 };
     expect(0, "EMPTY", "start");
+    if (param_int(LAYOUT, 3) != 0) { fails++; printf("FAIL  ring layout %d for 1 bar (want 0: 4 segments)\n", param_int(LAYOUT, 3)); }
+    if (param_int(110, 2) != 2 || param_int(102, 1) != 1) { fails++; printf("FAIL  not synced (quantize / sync)\n"); }
     press(1, REC); press(1, PLAY); run(0.3); expect(0, "EMPTY", "Record + Play on ch 1 (rig is on ch 5)");
     press(5, PLAY); run(0.3); expect(0, "EMPTY", "Play alone on an empty loop");
     press(5, REC); run(0.3); expect(0, "EMPTY", "Record (armed: nothing starts)");
-    ringis(0, 1, "Record (armed)");
-    press(5, PLAY); run(1.0); expect(0, "REC", "Play on the armed loop (records)");
-    ringis(0, 2, "recording");
-    press(5, REC); run(0.5); expect(0, "DUB", "Record while recording (end the take into overdub)");
-    ringis(0, 5, "overdub");
+    if (param_int(LSTATE, 5) != 1) { fails++; printf("FAIL  Looper readout %d (want 1 ARMED)\n", param_int(LSTATE, 5)); }
+    press(5, PLAY); waitfor("REC", 3, "Play on the armed loop (records from the bar)");
+    if (param_int(LSTATE, 5) != 2) { fails++; printf("FAIL  Looper readout %d (want 2 REC)\n", param_int(LSTATE, 5)); }
+    waitfor("DUB", 3, "the 1-bar take (into overdub)");
     press(5, REC); run(0.5); expect(0, "PLAY", "Record in overdub (overdub off)");
+    run(0.6);
+    { int lit = 0; for (int k = 0; k < 4; k++) lit += param_int(SEG + k, 5) == 3;
+      printf("%s  %d of 4 segments green while playing\n", lit >= 1 ? "PASS" : "FAIL", lit); if (lit < 1) fails++;
+      if (param_int(SEG + 4, 5) != 0) { fails++; printf("FAIL  segment 5 lit on a 4-segment ring\n"); } }
     press(5, REC); run(0.5); expect(0, "DUB", "Record while playing (overdub on)");
     press(5, PLAY); run(0.5); expect(0, "PLAY", "Play in overdub (overdub off)");
     press(5, STOP); run(0.3); expect(0, "STOP", "Stop");
-    ringis(0, 4, "stopped"); ringis(1, 0, "loop 2 empty");
     press(5, PLAY); run(0.3); expect(0, "PLAY", "Play on a stopped loop");
-    press(5, UNDO); run(0.5); expect(0, "PLAY", "Undo (the overdub taken back)");
+    press(5, UNDO); run(0.5); expect(0, "PLAY", "Undo");
     press(5, REDO); run(0.5); expect(0, "PLAY", "Redo");
-    press(5, CYCLE); run(0.3); selected(1, "Cycle");
-    press(5, REC); press(5, PLAY); run(1.0); expect(1, "REC", "Record + Play on loop 2");
-    expect(0, "PLAY", "loop 2 recording (loop 1 untouched)");
-    press(5, PLAY); run(0.5); expect(1, "PLAY", "Play while recording (end the take into play)");
-    press(5, CYCLE); run(0.3); selected(0, "Cycle (two loops: back to 1)");
-    press(5, CLEAR); run(0.5); expect(0, "EMPTY", "Clear loop 1 (for the 1-bar take)");
-    fx->setParameter(fx, 18, 1.0f / 6);   /* loop 1: Length 1 bar (120 BPM: 2 s) */
-    run(0.3);
-    press(5, REC); press(5, PLAY); run(1.0); expect(0, "REC", "Record + Play on loop 1 (1 bar)");
-    run(2.0); expect(0, "DUB", "after the bar's cycle (overdub)");
-    press(5, REC); run(0.5); expect(0, "PLAY", "Record in overdub (off)");
+    press(5, CYCLE); run(0.3); selected(0, "Cycle (one looper: stays on 1)");
     press(5, CLEAR); run(0.5); expect(0, "EMPTY", "Clear");
     press(5, UNDO); run(0.5); expect(0, "PLAY", "Undo after Clear (the loop back, playing)");
-    press(5, ALL); run(0.5); expect(0, "STOP", "All (something playing: all stop)"); expect(1, "STOP", "All");
-    press(5, ALL); run(0.5); expect(0, "PLAY", "All again (all play)"); expect(1, "PLAY", "All again");
-    press(5, CYCLE); press(5, CYCLE); run(0.3); selected(0, "Cycle twice (2, then back to 1)");
+    press(5, ALL); run(0.5); expect(0, "STOP", "All (something playing: all stop)");
+    press(5, ALL); run(0.5); expect(0, "PLAY", "All again (all play)");
+    fx->setParameter(fx, 18, 4.0f / 6); run(0.3);   /* 8 bars: 32 segments */
+    if (param_int(LAYOUT, 3) != 3) { fails++; printf("FAIL  ring layout %d for 8 bars (want 3)\n", param_int(LAYOUT, 3)); }
+    else printf("PASS  ring layout 32 segments for 8 bars\n");
+    fx->setParameter(fx, 18, 0); run(0.3);   /* Free is not offered: back to 4 bars */
+    if (param_int(18, 6) != 3) { fails++; printf("FAIL  Length %d after Free (want 3: 4 bars)\n", param_int(18, 6)); }
+    else printf("PASS  Free length turned into 4 bars\n");
+    fx->setParameter(fx, 18, 1.0f / 6); run(0.3);
     press(5, CLEAR); run(0.5); expect(0, "EMPTY", "Clear loop 1");
     f = fopen(path, "w"); fprintf(f, "0\n"); fclose(f);   /* 0dd Rig on Omni: any channel */
     run(1.6);
-    press(9, REC); press(9, PLAY); run(0.5); expect(0, "REC", "Record + Play on ch 9 with the rig on Omni");
+    press(9, REC); press(9, PLAY); waitfor("REC", 3, "Record + Play on ch 9 with the rig on Omni");
     /* MPC's own transport buttons (Follow MPC Buttons, on by default) */
     panel(0xb0, 0x51, 0x7f); panel(0xb0, 0x51, 0); run(0.5); expect(0, "STOP", "MPC STOP (all loops stop)");
     press(9, CLEAR); run(0.5); expect(0, "EMPTY", "Clear");
     panel(0x90, 0x49, 0x7f); panel(0x90, 0x49, 0); run(0.3); expect(0, "EMPTY", "MPC REC (armed)");
-    panel(0x90, 0x52, 0x7f); panel(0x80, 0x52, 0); run(1.0); expect(0, "REC", "MPC PLAY (records)");
-    panel(0x90, 0x4a, 0x7f); panel(0x90, 0x4a, 0); run(0.5); expect(0, "DUB", "MPC OVERDUB while recording (into overdub)");
-    panel(0x90, 0x4a, 0x7f); panel(0x90, 0x4a, 0); run(0.5); expect(0, "PLAY", "MPC OVERDUB again (off)");
+    panel(0x90, 0x52, 0x7f); panel(0x80, 0x52, 0); waitfor("REC", 3, "MPC PLAY (records)");
+    waitfor("DUB", 3, "the take (into overdub)");
+    panel(0x90, 0x4a, 0x7f); panel(0x90, 0x4a, 0); run(0.5); expect(0, "PLAY", "MPC OVERDUB in overdub (off)");
     panel(0x90, 0x49, 0x7f); panel(0x90, 0x49, 0); run(0.5); expect(0, "DUB", "MPC REC while playing (overdub)");
     panel(0xb0, 0x51, 0x7f); panel(0xb0, 0x51, 0); run(0.5); expect(0, "STOP", "MPC STOP");
     panel(0x90, 0x53, 0x7f); panel(0x80, 0x53, 0); run(0.5); expect(0, "PLAY", "MPC PLAY START");
@@ -147,6 +164,21 @@ int main(int argc, char **argv) {
     panel(0xb0, 0x51, 0x7f); panel(0xb0, 0x51, 0); run(0.5); expect(0, "PLAY", "MPC STOP with Follow off (nothing)");
     press(9, 114); run(0.3);   /* on again */
     panel(0xb0, 0x51, 0x7f); panel(0xb0, 0x51, 0); run(0.5); expect(0, "STOP", "MPC STOP with Follow on again");
+    /* the MPC's transport: recording starts the take / overdub, stopping it bounces the loop to a WAV */
+    press(9, CLEAR); run(0.5); expect(0, "EMPTY", "Clear (for the transport test)");
+    timeon = 1; tplaying = 1; run(0.5);
+    trecording = 1; waitfor("REC", 4, "MPC recording starts (first take)");
+    waitfor("DUB", 4, "the take (overdubbing while the MPC records)");
+    trecording = 0; waitfor("PLAY", 3, "MPC recording stops (overdub off)");
+    {   char cmd[1200]; int found = 0;
+        for (int t = 0; t < 100 && !found; t++) {
+            run(0.05);
+            snprintf(cmd, sizeof cmd, "find '%s/Content/Exports' -name '*.wav' 2>/dev/null | grep -q .", getenv("MPC_PLUGIN_FOLDER"));
+            found = system(cmd) == 0;
+        }
+        printf("%s  bounced to a WAV in Content/Exports\n", found ? "PASS" : "FAIL"); if (!found) fails++; }
+    trecording = 1; waitfor("DUB", 3, "MPC recording again (overdub)");
+    trecording = 0; tplaying = 0; run(1.0);
     fx->dispatcher(fx, effMainsChanged, 0, 0, 0, 0);
     fx->dispatcher(fx, effClose, 0, 0, 0, 0);
     printf("%s (%d failures)\n", fails ? "FAILED" : "all passed", fails);

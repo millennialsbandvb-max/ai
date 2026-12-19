@@ -25,6 +25,10 @@ s = s.replace(old, '#ifdef LOOPER_DATA_DIR\n        ' + new + '\n#else\n        
 #   CC 113 All Play / All Stop (any loop playing: stop all; else play all)
 # Each sends the same engine command (actions_ bit) as the page's own buttons; quantize / length as set on the page.
 #   CC 114 Follow MPC Buttons on / off.
+# Follow MPC (param "Follow MPC Buttons", the page's MPC BUTTONS): the MPC's transport (ctx.transport.recording, no
+# add-on needed): recording starts = the first take from the next bar (REC > DUB: it goes on overdubbing) or overdub;
+# recording stops = overdub off / the take ends into play, then the loop is exported ("bounced") as a WAV into
+# Content/Exports (the user: "overdub a single audio track using regular transport buttons ... bounce it down").
 # Follow MPC Buttons (the user's ask, Dec 2026: overdub with the MPC's own transport buttons; MPC's audio recording
 # itself can't overdub): a parameter at the end (default On). The add-on copies the panel's messages into a second
 # ring (mpc_panel_midi_read, extmidi.c); the codes are the ones the browser remote learned (Learn buttons) in
@@ -39,7 +43,10 @@ extern "C" int mpc_panel_midi_read(unsigned* pos,unsigned char msg[3]) __attribu
 #include "direct_midi.h"   // (tools/: the controllers read directly when the add-on isn't in MPC)
 #define LOOPER_FOOT_CC 106
 #define LOOPER_FOLLOW (StartRecordFirst+4)
-#define LOOPER_RING (StartRecordFirst+5)
+#define LOOPER_LAYOUT (StartRecordFirst+5)
+#define LOOPER_STATE (StartRecordFirst+6)
+#define LOOPER_POS (StartRecordFirst+7)
+#define LOOPER_SEG (StartRecordFirst+8)
 #include <fcntl.h>
 #include <cstdio>
 #include <cstring>
@@ -49,8 +56,17 @@ addp = '''        for(int n=0;n<4;++n)addParam(mpc::boolParam(("loop"+std::to_st
 '''
 assert s.count(addp) == 1, "port.py: upstream changed (Start Rec params)"
 s = s.replace(addp, addp + '''        addParam(mpc::boolParam("follow_mpc","Follow MPC Buttons",true));   // (ours: LOOPER_FOLLOW)
-        for(int n=0;n<2;++n){auto r=mpc::intParam(("loop"+std::to_string(n+1)+"_ring").c_str(),("L"+std::to_string(n+1)+" Ring").c_str(),0,71,0);r.automatable=false;addParam(r);}   // (ours: LOOPER_RING, the round displays)
+        {   // (ours: the one-loop page's ring: layout (segments 4/8/16/32), state, beat, then 32 segments' colours)
+            auto ro=[](mpc::Param p){p.automatable=false;return p;};
+            addParam(ro(mpc::intParam("ring_layout","Ring Layout",0,3,2)));
+            addParam(ro(mpc::choiceParam("ring_state","Looper",{"EMPTY","ARMED","REC","PLAY","STOP","DUB"},0)));
+            addParam(ro(mpc::intParam("ring_pos","Position",0,127,0)));
+            for(int k=0;k<32;++k)addParam(ro(mpc::intParam(("ring_seg"+std::to_string(k+1)).c_str(),("Seg "+std::to_string(k+1)).c_str(),0,5,0)));
+        }
 ''', 1)
+fv = "    bool formatValue(int index,float value,std::string& out) override {\n"
+assert s.count(fv) == 1, "port.py: upstream changed (formatValue)"
+s = s.replace(fv, fv + "        if(index==LOOPER_POS){out=posText_;return true;}\n", 1)
 proc = "    void process(mpc::ProcessContext& ctx) override {\n"
 assert s.count(proc) == 1, "port.py: upstream changed (process)"
 s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_[16]={};int footCh_=0;unsigned footBlocks_=0;
@@ -61,14 +77,56 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
         footCh_=ch<0||ch>16?0:ch;
     }
     bool footArm_[4]={},footUndone_[4]={};
-    void rings(){   // the 2-loop page's round displays: colour group (state) x 12 ring segments (position)
-        static const int group[13]={0,1,2,3,4,5,5,4,4,4,0,0,0};   // EMPTY ARMED REC PLAY STOP DUB FINISH BUSY .. errors
-        for(int n=0;n<2;++n){
-            int st=getInt(ix(n,STATUS));if(footArm_[n]&&(st==0||st==4))st=1;
-            int g=group[std::clamp(st,0,12)];
-            int seg=(g==2||g==3||g==5)?std::clamp(int(getNormalised(ix(n,PROGRESS))*12.f),0,11):0;
-            telemetry(LOOPER_RING+n,float(g*12+seg));
+    std::string posText_="4 BARS";
+    bool hostRec_=false,bouncePending_=false;
+    void followRecording(const mpc::Transport& t){   // the MPC's own REC / OVERDUB / PLAY / STOP, from its transport
+#ifndef LOOPER_ONE
+        (void)t;return;
+#endif
+        if(!getBool(LOOPER_FOLLOW)||!t.valid)return;
+        const bool rec=t.recording&&t.playing;
+        const int st=getInt(ix(0,STATUS));
+        if(rec&&!hostRec_){   // the MPC started recording: first take (then overdub on), or overdub
+            footArm_[0]=false;
+            if(st==F_EMPTY){set(RecAction,0);mark(RecAction);footSend(0,REC);}
+            else if(st==F_PLAY||st==F_STOP)footSend(0,DUB);
+        }else if(!rec&&hostRec_){   // it stopped recording: overdub off, keep playing, then bounce to a WAV
+            if(st==F_REC){set(RecAction,1);mark(RecAction);footSend(0,REC);bouncePending_=true;}
+            else if(st==F_DUB){footSend(0,DUB);bouncePending_=true;}
+            else if(st==F_ARMED)footSend(0,REC);
         }
+        hostRec_=rec;
+        if(bouncePending_&&!rec&&(st==F_PLAY||st==F_STOP)){   // once the overdub is on disk (else the export refuses)
+            auto* eng=active_.load();
+            if(eng&&!eng->editInProgress.load(std::memory_order_acquire)){bouncePending_=false;footSend(0,EXPORT);}
+        }
+    }
+    void rings(){   // one looper, always synced: loop 1 only, Sync on, bar grid, a set length; the ring = its beats
+#ifdef LOOPER_ONE   // (the firmware's build and our test; upstream's own tests run four free loops)
+        if(getInt(SelectedLoop)!=0){set(SelectedLoop,0);mark(SelectedLoop);}
+        if(!getBool(SlotSyncFirst)){set(SlotSyncFirst,1);mark(SlotSyncFirst);}
+        if(getInt(SlotQuantFirst)!=2){set(SlotQuantFirst,2);mark(SlotQuantFirst);}
+        if(getInt(ix(0,LENGTH))==0){set(ix(0,LENGTH),3);mark(ix(0,LENGTH));}   // (no Free: 4 bars)
+#endif
+        static const int group[13]={0,1,2,3,4,5,5,4,4,4,0,0,0};   // EMPTY ARMED REC PLAY STOP DUB FINISH BUSY .. errors
+        int st=getInt(ix(0,STATUS));if(footArm_[0]&&(st==0||st==4))st=1;
+        const int g=group[std::clamp(st,0,12)];
+        const int bars=1<<(std::clamp(getInt(ix(0,LENGTH)),1,6)-1),beats=bars*4,segs=std::min(beats,32),per=beats/segs;
+        const int layout=segs==4?0:segs==8?1:segs==16?2:3;
+        const int beat=(g==2||g==3||g==5)?std::clamp(int(getNormalised(ix(0,PROGRESS))*float(beats)),0,beats-1):0;
+        const int cur=beat/per;
+        for(int k=0;k<32;++k){
+            int v=0;
+            if(k<segs){if(g==1||g==4)v=g;else if(g==2||g==3||g==5)v=k<=cur?g:0;}
+            telemetry(LOOPER_SEG+k,float(v));
+        }
+        telemetry(LOOPER_LAYOUT,float(layout));
+        telemetry(LOOPER_STATE,float(g));
+        telemetry(LOOPER_POS,float(beat));
+        char t[32];
+        if(g==2||g==3||g==5)std::snprintf(t,sizeof t,"%d.%d  /  %d BAR%s",beat/4+1,beat%4+1,bars,bars>1?"S":"");
+        else std::snprintf(t,sizeof t,"%d BAR%s",bars,bars>1?"S":"");
+        posText_=t;
     }
     enum { F_EMPTY,F_ARMED,F_REC,F_PLAY,F_STOP,F_DUB };
     void footSend(int n,int what){actions_[n].fetch_or(1u<<what);}
@@ -127,9 +185,10 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
     }
     void footDo(int k){
             flushFaderSelection();
-            int n=std::clamp(getInt(SelectedLoop),0,3),st=getInt(ix(n,STATUS));
+            int n=0,st=getInt(ix(n,STATUS));   // (one looper)
             switch(k){
-            case 0:{   // Cycle
+            case 0:break;   // Cycle: one looper now
+            case 100:{   // (the old Cycle, unused)
                 footArm_[n]=false;int next=(n+1)%2;   // (two loops: the user's 2-loop page)
                 bool previous=syncing_;syncing_=true;set(SelectedLoop,float(next));
                 setNormalised(SelectedLevel,getNormalised(ix(next,LEVEL)));syncing_=previous;
@@ -156,42 +215,42 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
                 set(any?AllStop:AllPlay,1);mark(any?AllStop:AllPlay);break;}
             }
     }
-''' + proc + "        footswitches();\n        panelButtons();\n        rings();\n", 1)
+''' + proc + "        footswitches();\n        panelButtons();\n        followRecording(ctx.transport);\n        rings();\n", 1)
 p.write_text(s)
 # the 2-loop LOOPS tab with round track displays (page/two_loop_main.py) in place of upstream's four columns; the
 # other tabs show loops 1-2 only (the engine keeps four; the footswitch Cycle wraps at 2)
 ms = p.parent.parent / "tools/make_skin.py"
 m = ms.read_text()
 a = m.index("main,d=panel('')"); b = m.index("main.save(S/'main.png');mainchildren=children") + len("main.save(S/'main.png');mainchildren=children")
-m = m[:a] + (pathlib.Path(__file__).resolve().parent / "page/two_loop_main.py").read_text() + m[b:]
+m = m[:a] + (pathlib.Path(__file__).resolve().parent / "page/one_loop_main.py").read_text() + m[b:]
 old_q = "[f'{20+b*315} 85 295 450' for b in range(4)] if n==0"
 assert m.count(old_q) == 1, "port.py: upstream changed (LOOPS Q-Link bounds)"
-m = m.replace(old_q, "[f'{20+b*630} 76 610 465' for b in range(2)] if n==0")
+m = m.replace(old_q, "['20 76 1240 465'] if n==0")
 c = m.index("settings,d=panel(")
-tail = m[c:].replace("for n in range(4):", "for n in range(2):").replace("'4 INDEPENDENT LOOPS'", "'2 LOOPS'")
+tail = m[c:].replace("for n in range(4):", "for n in range(1):").replace("'4 INDEPENDENT LOOPS'", "'ONE LOOPER'")
 m = m[:c] + tail
 # upstream's preview pictures draw its four columns: ours draws the 2-loop tab (build/UI-preview.png)
 a = m.index("# Offline visual preview"); b = m.index("print('Generated physical-material four-loop UI:',S)")
 m = m[:a] + '''preview=main.copy()
-for n,(g,seg) in enumerate(((3,6),(5,3))):
- strip=Image.open(S/f'ring{n}.png');f=g*12+seg;x=20+n*630
- preview.paste(strip.crop((0,f*RING_D,RING_D,(f+1)*RING_D)),(x+20,142))
- for fname,px,py in [(f'select{n}_{"on" if n==0 else "off"}.png',x+20,90),('mtstop_off.png',x+275,142),(f'dub{n}_off.png',x+375,162),(f'undo{n}_off.png',x+275,250),(f'clear{n}_off.png',x+398,250),(f'mtsync{n}_off.png',x+275,312),(f'mtwarp{n}_off.png',x+398,312)]+[(f'mtquant{n}_{q}_{"on" if q==2 else "off"}.png',x+75+q*85,390) for q in range(3)]+[(f'mtlen{n}_{c}_{"on" if c==3 else "off"}.png',x+90+c*72,450) for c in range(7)]:
-  im=assets[fname];preview.paste(im,(px,py),im if im.mode=='RGBA' else None)
- preview.paste(fader.crop((0,60*150,60,61*150)),(x+530,142))
-for fname,x,y in [('allplay_off.png',20,555),('allstop_off.png',250,555),('mpcbuttons_on.png',480,555),('save_off.png',1015,11)]:preview.paste(assets[fname],(x,y))
-pd=ImageDraw.Draw(preview);text(pd,(390,16),'120.0',25);text(pd,(850,19),'READY',19)
+for k in range(16):   # a 4-bar loop playing at bar 2 beat 3 (segment 6)
+ strip=Image.open(S/f'seg16_{k}.png');f=3 if k<=6 else 0
+ fr=strip.crop((0,f*RING,RING,(f+1)*RING));preview.paste(fr,(RX,RY),fr)
+pd=ImageDraw.Draw(preview);text(pd,(RX+RING/2,RY+160),'PLAY',44,GREEN,'mm');text(pd,(RX+RING/2,RY+220),'2.3  /  4 BARS',24,MUTED,'mm')
+for fname,px,py in [('oldub_off.png',X,222),('mtstop_off.png',X+320,217),('olundo_off.png',X,330),('olclear_off.png',X+270,330),('olwarp_off.png',X,420),('mpcbuttons_on.png',X+220,420),('save_off.png',1015,11)]+[(f'oln_{c}_{"on" if c==2 else "off"}.png',X+c*110,132) for c in range(6)]:
+ im=assets[fname];preview.paste(im,(px,py),im if im.mode=='RGBA' else None)
+preview.paste(fader.crop((0,60*150,60,61*150)),(1170,222))
+text(pd,(390,16),'120.0',25);text(pd,(850,19),'READY',19)
 (ROOT/'build').mkdir(exist_ok=True);preview.save(ROOT/'build/UI-preview.png')
 ''' + m[b:]
 ms.write_text(m)
 # tools/direct_midi.h next to the source (both our build and upstream's Makefile find it there)
 import shutil
 shutil.copy(pathlib.Path(__file__).resolve().parent.parent / "tools/direct_midi.h", p.parent / "direct_midi.h")
-# our Follow MPC Buttons + 2 ring parameters make 125: upstream's integration test counts them
+# our Follow MPC Buttons + 35 ring parameters make 158: upstream's integration test counts them
 t = p.parent.parent / "tests/integration_test.cpp"
 tt = t.read_text()
 assert tt.count("plugin.numParams()==122") == 1, "port.py: upstream changed (integration_test param count)"
-t.write_text(tt.replace("plugin.numParams()==122", "plugin.numParams()==125"))
+t.write_text(tt.replace("plugin.numParams()==122", "plugin.numParams()==158"))
 # glibc here marks nice() warn_unused_result; upstream builds with -Werror, so a (void) cast still fails: drop -Werror
 m = p.parent.parent / "Makefile"
 m.write_text(m.read_text().replace(" -Werror", ""))

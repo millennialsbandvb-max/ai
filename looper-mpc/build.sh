@@ -30,11 +30,14 @@ host)
   unpack
   (cd "$P" && make test) 2>&1 | tail -15
   # ours: the footswitch CCs + 0dd Rig's MIDI Ch (test/foot_test.c stands in for the add-on and the rig)
+  # ours: the firmware's build of it (one looper, -DLOOPER_ONE) through test/foot_test.c (stands in for the add-on, the
+  # rig's MIDI Ch, the MPC's buttons and transport)
+  g++ "${FLAGS[@]}" "${SHARED[@]}" -DLOOPER_ONE "$P/src/MPCLooper.cpp" -o "$B/mpc-looper-one.so"
   gcc -O1 -rdynamic -o "$B/foot_test" "$HERE/test/foot_test.c" -ldl -lm
-  rm -rf "$B/ft" && mkdir -p "$B/ft" && "$B/foot_test" "$P/build/native/mpc-looper.so" "$B/ft" ;;
+  rm -rf "$B/ft" && mkdir -p "$B/ft" && "$B/foot_test" "$B/mpc-looper-one.so" "$B/ft" ;;
 arm)
   [ -d "$P/src" ] || unpack
-  arm-linux-gnueabihf-g++ "${FLAGS[@]}" "${SHARED[@]}" -DLOOPER_DATA_DIR="\"$DATA\"" -march=armv7-a -mfpu=neon-vfpv4 \
+  arm-linux-gnueabihf-g++ "${FLAGS[@]}" "${SHARED[@]}" -DLOOPER_DATA_DIR="\"$DATA\"" -DLOOPER_ONE -march=armv7-a -mfpu=neon-vfpv4 \
     -mfloat-abi=hard -static-libstdc++ -static-libgcc -Wl,--no-undefined -Wl,--version-script="$SDK/tools/exports.map" \
     -Wl,-s "$P/src/MPCLooper.cpp" -o "$B/MPC-Looper.so"
   echo "built $B/MPC-Looper.so" ;;
