@@ -233,8 +233,8 @@ m = m[:c] + tail
 a = m.index("# Offline visual preview"); b = m.index("print('Generated physical-material four-loop UI:',S)")
 m = m[:a] + '''preview=main.copy()
 for k in range(16):   # a 4-bar loop playing at bar 2 beat 3 (segment 6)
- strip=Image.open(S/f'seg16_{k}.png');f=3 if k<=6 else 0
- fr=strip.crop((0,f*RING,RING,(f+1)*RING));preview.paste(fr,(RX,RY),fr)
+ strip=Image.open(S/f'seg16_{k}.png');f=3 if k<=6 else 0;_,(bx,by,bw,bh)=seg_box[(16,k)]
+ fr=strip.crop((0,f*bh,bw,(f+1)*bh));preview.paste(fr,(RX+bx,RY+by),fr)
 pd=ImageDraw.Draw(preview);text(pd,(RX+RING/2,RY+160),'PLAY',44,GREEN,'mm');text(pd,(RX+RING/2,RY+220),'2.3  /  4 BARS',24,MUTED,'mm')
 for fname,px,py in [('oldub_off.png',X,222),('mtstop_off.png',X+320,217),('olundo_off.png',X,330),('olclear_off.png',X+270,330),('olwarp_off.png',X,420),('mpcbuttons_on.png',X+220,420),('save_off.png',1015,11)]+[(f'oln_{c}_{"on" if c==2 else "off"}.png',X+c*110,132) for c in range(6)]:
  im=assets[fname];preview.paste(im,(px,py),im if im.mode=='RGBA' else None)

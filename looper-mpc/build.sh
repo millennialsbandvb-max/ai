@@ -49,7 +49,7 @@ test)   # upstream's host simulator, built for ARM, runs the ARM plugin under qe
   arm-linux-gnueabihf-gcc -O1 -rdynamic -o "$T/foot_test" "$HERE/test/foot_test.c" -ldl -lm
   mkdir -p "$T/ft" && qemu-arm -L "$SYSROOT" "$T/foot_test" "$B/MPC-Looper.so" "$T/ft" | tail -3 ;;
 skin)
-  [ -d "$P/src" ] || unpack
+  unpack   # always fresh: a stale copy kept an old page
   # upstream's page generator (tools/make_skin.py, patched by port.py: the 2-loop LOOPS tab) needs the parameter list
   (cd "$P" && sed -i 's/ -Werror//' Makefile && make native build/host_sim >/dev/null && ./build/host_sim build/native/mpc-looper.so dump > build/params.json &&
    python3 tools/make_skin.py)
