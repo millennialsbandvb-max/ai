@@ -12,15 +12,24 @@ L=/usr/bin/az01-launch-MPC
 SO=/usr/lib/nam-mpc/bin/mpc-buttons.so
 D=/data/mpc-remote
 mkdir -p "$D"
-# a new mpc-buttons.so (a firmware update) gets a fresh count
-stamp=$(cksum "$SO" 2>/dev/null | cut -d' ' -f1)
+# a firmware update (its build stamp, else a new mpc-buttons.so) gets a fresh count
+stamp=$(cat /usr/lib/nam-mpc/bin/build-stamp 2>/dev/null)$(cksum "$SO" 2>/dev/null | cut -d' ' -f1)
 if [ "$(cat "$D/launches.so" 2>/dev/null)" != "$stamp" ]; then
     echo 0 > "$D/launches"; echo "$stamp" > "$D/launches.so"
 fi
 n=$(cat "$D/launches" 2>/dev/null)
 case "$n" in ''|*[!0-9]*) n=0 ;; esac
+# switched off after 3 failed starts: try once more every 10th start (a crash then costs one restart, and a cause
+# that went away, like the plugins' MIDI reader crashing MPC in fw311q-r, doesn't keep the buttons off for good)
+if [ "$n" -ge 3 ]; then
+    s=$(cat "$D/skipped" 2>/dev/null); case "$s" in ''|*[!0-9]*) s=0 ;; esac
+    s=$((s + 1))
+    if [ "$s" -ge 10 ]; then s=0; n=2; echo 2 > "$D/launches"; note_retry=1; fi
+    echo "$s" > "$D/skipped"
+fi
 # what was decided, for mpc-remote's /log (the last 12 starts)
 note() { { tail -n 11 "$D/launch.log" 2>/dev/null; echo "$(date '+%m-%d %H:%M:%S') $*"; } > "$D/launch.log.new" && mv "$D/launch.log.new" "$D/launch.log"; }
+[ -n "${note_retry:-}" ] && note "10 starts without mpc-buttons.so: trying it once more"
 if [ ! -f "$SO" ]; then note "no $SO: MPC without it"
 elif [ -e "$D/no-buttons" ]; then note "button input off on the remote page: MPC without mpc-buttons.so"
 elif [ "$n" -ge 3 ]; then note "MPC failed to come up 3 times with mpc-buttons.so: without it (the remote page's Button input on resets)"

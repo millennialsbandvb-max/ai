@@ -87,6 +87,9 @@ for b in sfizz-mpc/build/bundle duofx-mpc/build/bundle \
   cp -a "$REPO/$b/." "$W/extra/"
 done
 echo "plugins: $(ls "$W/extra/plugins" | tr '\n' ' ')"
+# a stamp of this build: mpc-launch gives mpc-buttons.so a fresh start count after every firmware update (its own
+# file often doesn't change between builds, so a count left at 3 kept the remote's buttons off for good, Dec 2026)
+mkdir -p "$W/extra/bin" && (cat "$W/extra/plugins"/*.so "$W/extra/bin"/* 2>/dev/null; date +%s) | cksum | cut -d' ' -f1 > "$W/extra/bin/build-stamp"
 if [ -n "$AZ01" ] && [ "${HAKAI:-0}" = 1 ]; then   # HAKAI=1: HAKAI's full mode at every boot, no menu (nam-mpc/firmware/az01/;
   # the user tried it and went back to plain 3.11, Dec 2026: "too many bugs")
   cp "$REPO/nam-mpc/firmware/az01/hakai-boot.sh" "$W/extra/bin/"
