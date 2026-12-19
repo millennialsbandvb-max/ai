@@ -61,7 +61,7 @@ s = s.replace(addp, addp + '''        addParam(mpc::boolParam("follow_mpc","Foll
             addParam(ro(mpc::intParam("ring_layout","Ring Layout",0,3,2)));
             addParam(ro(mpc::choiceParam("ring_state","Looper",{"EMPTY","ARMED","REC","PLAY","STOP","DUB"},0)));
             addParam(ro(mpc::intParam("ring_pos","Position",0,127,0)));
-            for(int k=0;k<32;++k)addParam(ro(mpc::intParam(("ring_seg"+std::to_string(k+1)).c_str(),("Seg "+std::to_string(k+1)).c_str(),0,5,0)));
+            for(int k=0;k<32;++k)addParam(ro(mpc::intParam(("ring_seg"+std::to_string(k+1)).c_str(),("Seg "+std::to_string(k+1)).c_str(),0,11,0)));
         }
 ''', 1)
 fv = "    bool formatValue(int index,float value,std::string& out) override {\n"
@@ -114,11 +114,11 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
         const int bars=1<<(std::clamp(getInt(ix(0,LENGTH)),1,6)-1),beats=bars*4,segs=std::min(beats,32),per=beats/segs;
         const int layout=segs==4?0:segs==8?1:segs==16?2:3;
         const int beat=(g==2||g==3||g==5)?std::clamp(int(getNormalised(ix(0,PROGRESS))*float(beats)),0,beats-1):0;
-        const int cur=beat/per;
-        for(int k=0;k<32;++k){
-            int v=0;
-            if(k<segs){if(g==1||g==4)v=g;else if(g==2||g==3||g==5)v=k<=cur?g:0;}
-            telemetry(LOOPER_SEG+k,float(v));
+        const int cur=beat/per,pp=32/segs;   // pieces per segment
+        for(int k=0;k<32;++k){   // piece k = colour*2 + (1 if it ends its segment)
+            const int sg=k/pp;int v=0;
+            if(g==1||g==4)v=g;else if(g==2||g==3||g==5)v=sg<=cur?g:0;
+            telemetry(LOOPER_SEG+k,float(v*2+(k%pp==pp-1)));
         }
         telemetry(LOOPER_LAYOUT,float(layout));
         telemetry(LOOPER_STATE,float(g));
@@ -232,8 +232,8 @@ m = m[:c] + tail
 # upstream's preview pictures draw its four columns: ours draws the 2-loop tab (build/UI-preview.png)
 a = m.index("# Offline visual preview"); b = m.index("print('Generated physical-material four-loop UI:',S)")
 m = m[:a] + '''preview=main.copy()
-for k in range(16):   # a 4-bar loop playing at bar 2 beat 3 (segment 6)
- strip=Image.open(S/f'seg16_{k}.png');f=3 if k<=6 else 0;_,(bx,by,bw,bh)=seg_box[(16,k)]
+for k in range(32):   # a 4-bar loop playing at bar 2 beat 3 (segment 6 of 16: 2 pieces each)
+ strip=Image.open(S/f'seg_{k}.png');f=(3 if k//2<=6 else 0)*2+(k%2);_,(bx,by,bw,bh)=seg_box[k]
  fr=strip.crop((0,f*bh,bw,(f+1)*bh));preview.paste(fr,(RX+bx,RY+by),fr)
 pd=ImageDraw.Draw(preview);text(pd,(RX+RING/2,RY+160),'PLAY',44,GREEN,'mm');text(pd,(RX+RING/2,RY+220),'2.3  /  4 BARS',24,MUTED,'mm')
 for fname,px,py in [('oldub_off.png',X,222),('mtstop_off.png',X+320,217),('olundo_off.png',X,330),('olclear_off.png',X+270,330),('olwarp_off.png',X,420),('mpcbuttons_on.png',X+220,420),('save_off.png',1015,11)]+[(f'oln_{c}_{"on" if c==2 else "off"}.png',X+c*110,132) for c in range(6)]:

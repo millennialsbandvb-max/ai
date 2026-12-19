@@ -124,9 +124,12 @@ int main(int argc, char **argv) {
     waitfor("DUB", 3, "the 1-bar take (into overdub)");
     press(5, REC); run(0.5); expect(0, "PLAY", "Record in overdub (overdub off)");
     run(0.6);
-    { int lit = 0; for (int k = 0; k < 4; k++) lit += param_int(SEG + k, 5) == 3;
-      printf("%s  %d of 4 segments green while playing\n", lit >= 1 ? "PASS" : "FAIL", lit); if (lit < 1) fails++;
-      if (param_int(SEG + 4, 5) != 0) { fails++; printf("FAIL  segment 5 lit on a 4-segment ring\n"); } }
+    { int lit = 0, ends = 0, bad = 0;   /* 1 bar: 4 segments of 8 pieces; piece = colour*2 + end */
+      for (int k = 0; k < 32; k++) { int v = param_int(SEG + k, 11); lit += v / 2 == 3; ends += v % 2;
+        if (v / 2 != param_int(SEG + k / 8 * 8, 11) / 2) bad++; }
+      printf("%s  %d of 32 pieces green while playing, %d segment ends (want 4), %d split segments\n",
+             lit >= 8 && ends == 4 && !bad ? "PASS" : "FAIL", lit, ends, bad);
+      if (lit < 8 || ends != 4 || bad) fails++; }
     press(5, REC); run(0.5); expect(0, "DUB", "Record while playing (overdub on)");
     press(5, PLAY); run(0.5); expect(0, "PLAY", "Play in overdub (overdub off)");
     press(5, STOP); run(0.3); expect(0, "STOP", "Stop");
@@ -141,9 +144,13 @@ int main(int argc, char **argv) {
     fx->setParameter(fx, 18, 4.0f / 6); run(0.3);   /* 8 bars: 32 segments */
     if (param_int(LAYOUT, 3) != 3) { fails++; printf("FAIL  ring layout %d for 8 bars (want 3)\n", param_int(LAYOUT, 3)); }
     else printf("PASS  ring layout 32 segments for 8 bars\n");
+    { int ends = 0; for (int k = 0; k < 32; k++) ends += param_int(SEG + k, 11) % 2;
+      printf("%s  8 bars: %d segments on the ring (want 32)\n", ends == 32 ? "PASS" : "FAIL", ends); if (ends != 32) fails++; }
     fx->setParameter(fx, 18, 0); run(0.3);   /* Free is not offered: back to 4 bars */
     if (param_int(18, 6) != 3) { fails++; printf("FAIL  Length %d after Free (want 3: 4 bars)\n", param_int(18, 6)); }
     else printf("PASS  Free length turned into 4 bars\n");
+    { int ends = 0; for (int k = 0; k < 32; k++) ends += param_int(SEG + k, 11) % 2;
+      printf("%s  4 bars: %d segments on the ring (want 16)\n", ends == 16 ? "PASS" : "FAIL", ends); if (ends != 16) fails++; }
     fx->setParameter(fx, 18, 1.0f / 6); run(0.3);
     press(5, CLEAR); run(0.5); expect(0, "EMPTY", "Clear loop 1");
     f = fopen(path, "w"); fprintf(f, "0\n"); fclose(f);   /* 0dd Rig on Omni: any channel */
