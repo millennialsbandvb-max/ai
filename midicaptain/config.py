@@ -39,7 +39,7 @@ PAGES = [
         "colours": [PURPLE, CYAN, GREEN, AMBER, PINK],   # each song's colour (its switch's light, the screen's background)
         # Two modes a song: tap the song you're on to flip (its title shows "2"); picking a song starts it in its first.
         # Drums: the songs' layout first, then (tap Drum) its own: pads, shortcuts, TC.
-        "modes": {0: ["default", 0], 2: ["default", "gtr2"], 4: ["default", "vox2"]},   # Guitar: its rig page; Voice: inserts
+        "modes": {0: ["default", 0], 1: ["default", "short1"], 2: ["default", "gtr2"], 3: ["default", "short1"], 4: ["default", "vox2"]},   # Guitar: its rig page; Voice: inserts
         "bottom": {
             "default": {   # every program but those listed below: the MPC's transport (MMC) and the looper's Undo / Redo
                 "A": ("Rec", "mmc", 6, RED),
@@ -47,6 +47,14 @@ PAGES = [
                 "C": ("Start", "mmc_start", 0, WHITE),
                 "D": ("Stop", "mmc", 1, DARK_BLUE),
                 "DOWN": ("Undo", "undo", 110, PURPLE, 111, YELLOW),   # cycles: Undo (CC 110, purple), then Redo (CC 111, yellow)
+            },
+            "short1": {    # Bass's and Keys' mode 2: the songs' layout with the remote's shortcut 1 on top 1 (where Drum is)
+                "1": ("Short 1", "press", 89, CYAN),
+                "A": ("Rec", "mmc", 6, RED),
+                "B": ("Play", "mmc", 3, GREEN),
+                "C": ("Start", "mmc_start", 0, WHITE),
+                "D": ("Stop", "mmc", 1, DARK_BLUE),
+                "DOWN": ("Undo", "undo", 110, PURPLE, 111, YELLOW),
             },
             "gtr2": {      # Guitar's mode 2: 0dd Rig's rig and FX 1 / 2 on top (Gtr stays, to flip back), transport + Clear below
                 "1": ("Rig <", "press", 25, BLUE),
