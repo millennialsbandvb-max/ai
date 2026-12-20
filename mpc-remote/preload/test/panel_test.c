@@ -1,6 +1,11 @@
 /* extmidi.c: the panel ring (MPC Looper follows MPC buttons) and the plugins ring stay apart.
  *   gcc -shared -fPIC -o libfake.so fake_rawmidi.c && gcc -o t panel_test.c ../extmidi.c -L. -lfake -ldl -Wl,-rpath,$PWD && ./t */
+#include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <sys/types.h>
 typedef struct _snd_rawmidi snd_rawmidi_t;
 void fake_feed(const unsigned char *b, long n);
@@ -26,5 +31,18 @@ int main(void) {
     fake_feed(ub, sizeof ub); snd_rawmidi_read(usb, buf, sizeof buf);
     if (!mpc_ext_midi_read(&ep, m) || m[0] != 0xb4 || m[1] != 0x6a) { fails++; printf("controller CC missing\n"); }
     if (mpc_panel_midi_read(&pp, m)) { fails++; printf("controller leaked into the panel ring\n"); }
+    /* CC 89-92 = the remote's shortcuts 1-4: every 127 is a press (the MIDI Captain sends 127 only), and a controller
+     * that sends 127 / 0 or a value rising past 64 counts once per press */
+    char fifo[] = "/tmp/sc_test_XXXXXX"; if (!mkdtemp(fifo)) return 1;
+    char path[64]; snprintf(path, sizeof path, "%s/fifo", fifo); mkfifo(path, 0600); setenv("MPC_SHORTCUT_FIFO", path, 1);
+    const int rd = open(path, O_RDONLY | O_NONBLOCK);
+    static const unsigned char sc[] = {0xb0, 89, 127, 0xb0, 89, 127, 0xb0, 89, 127,   /* 3 presses of 127 */
+                                       0xb0, 90, 100, 0xb0, 90, 100, 0xb0, 90, 0, 0xb0, 90, 100,   /* 2 presses */
+                                       0xb5, 92, 127, 0xb5, 92, 0};   /* 1 press, any channel */
+    fake_feed(sc, sizeof sc); snd_rawmidi_read(usb, buf, sizeof buf);
+    char got[32] = {0}; const ssize_t r = read(rd, got, sizeof got - 1);
+    const int ok = r > 0 && !strcmp(got, "111224");
+    printf("%s  shortcuts asked for: \"%s\" (want \"111224\")\n", ok ? "PASS" : "FAIL", r > 0 ? got : ""); if (!ok) fails++;
+    unlink(path); rmdir(fifo);
     printf("%s\n", fails ? "FAILED" : "PASSED"); return fails != 0;
 }

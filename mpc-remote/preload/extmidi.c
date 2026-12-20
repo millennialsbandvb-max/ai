@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/types.h>
@@ -29,11 +30,15 @@ static void shortcut(unsigned char d1, unsigned char d2) {
     const int k = d1 - 89;
     if (k < 0 || k > 3) return;
     const int on = d2 >= 64;
-    if (on && !high[k]) {
-        const int fd = open("/tmp/mpc-shortcut", O_WRONLY | O_NONBLOCK | O_CLOEXEC);   /* (no mpc-remote: nothing) */
+    /* a press = 64+ after a lower value, or any 127: the MIDI Captain's "press" switches send 127 only, so a
+     * "rising past 64" rule took the first press and then nothing (Dec 2026, the user: shortcuts work from the page,
+     * not from the footswitch) */
+    if ((on && !high[k]) || d2 == 127) {
+        const char *path = getenv("MPC_SHORTCUT_FIFO");   /* (tests) */
+        const int fd = open(path ? path : "/tmp/mpc-shortcut", O_WRONLY | O_NONBLOCK | O_CLOEXEC);   /* (no mpc-remote: nothing) */
         if (fd >= 0) { const char c = (char)('1' + k); if (write(fd, &c, 1) < 0) {} close(fd); }
     }
-    high[k] = (unsigned char)on;
+    high[k] = (unsigned char)(on && d2 != 127);
 }
 
 static void put(unsigned char st, unsigned char d1, unsigned char d2) {

@@ -383,7 +383,7 @@ Each plugin folder's `build.sh` has modes `host` (PC test build), `arm`, `skin` 
 - **Shortcuts** (Oct 2026; MPC's Tuner has no key or MIDI command, the user found no shortcut): the remote's Learn
   buttons dialog records up to 4 shortcuts (Record, do it on the MPC: panel MIDI from the controller's port + the
   touchscreen's raw evdev events, unGRABbed, pauses capped at 0.7 s; Stop) into /data/mpc-remote/shortcut<n>;
-  MIDI CC 89-92 (any channel, rising past 64) replays 1-4: extmidi.c writes the digit to mpc-remote's FIFO
+  MIDI CC 89-92 (any channel; a press = 64+ after a lower value, or any 127: the MIDI Captain's press switches send 127 only, and the old rising-only rule took just the first press, so the shortcuts worked from the page but not the footswitch, Dec 2026; panel_test checks it with MPC_SHORTCUT_FIFO) replays 1-4: extmidi.c writes the digit to mpc-remote's FIFO
   /tmp/mpc-shortcut. Tested offline with the fake build (fakesc / faketouch hooks); device-untested.
 - **Narrow sliders** (`slider_v ... narrow=1`, tools/page_lists.py): the kit's slider is a 130+ px component (square
   filmstrip, live name/value under it), so GQ31's 31 bands side by side would overlap and a touch could move the next
