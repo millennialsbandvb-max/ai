@@ -161,6 +161,7 @@ program = getattr(config, "START_PROGRAM", 0)   # the song page's chosen Program
 CYAN_PC = 0x00FFFF
 BG_LEVEL = getattr(config, "BG_LEVEL", 0.6)   # a song's background: its colour at this brightness (white text reads on it)
 undo_next_redo = False   # an "undo" switch cycles: Undo, then Redo, then Undo...
+mode = {}                # program -> its mode (0 = the first); tapping the song you're on flips it
 
 def is_songs(p):   # a page whose top row picks a Program Change and whose bottom row follows it
     return isinstance(config.PAGES[p][1], dict) and "programs" in config.PAGES[p][1]
@@ -168,8 +169,7 @@ def is_songs(p):   # a page whose top row picks a Program Change and whose botto
 def spec(p, name):
     buttons = config.PAGES[p][1]
     if is_songs(p):
-        sets = buttons["bottom"]
-        mine = sets.get(program, sets["default"])
+        mine = current_set(buttons)
         if name in TOP and name in mine:   # (a song's own use of a top switch, e.g. Drums' 4 and UP; the other songs reach those)
             return cycle_view(mine[name])
         if name in TOP:
@@ -178,9 +178,18 @@ def spec(p, name):
             labels = buttons.get("labels", ())
             name_ = labels[i] if i < len(labels) else "%d" % (i + 1)
             return None if n is None else (name_, "pc", n, song_colour(n))   # (its label, sends PC n)
-        sets = buttons["bottom"]
-        return cycle_view(sets.get(program, sets["default"]).get(name))   # (each with its own light colour)
+        return cycle_view(mine.get(name))   # (each with its own light colour)
     return cycle_view(buttons.get(name))
+
+def current_set(buttons):   # the song's switches in its current mode ("modes": {program: [set, set]}; one mode by default)
+    sets = buttons["bottom"]
+    modes = buttons.get("modes", {}).get(program)
+    if modes:
+        return sets.get(modes[mode.get(program, 0) % len(modes)], sets["default"])
+    return sets.get(program, sets["default"])
+
+def mode_count(buttons, n):
+    return len(buttons.get("modes", {}).get(n, ())) or 1
 
 def cycle_view(s):   # an "undo" switch shows its next press: (Undo, colour) or, after an Undo, (Redo, its 6th item's colour)
     if s and s[1] == "undo" and undo_next_redo:
@@ -214,6 +223,8 @@ def show():
         names = config.PAGES[page][1].get("names", ())
         i = progs.index(program) if program in progs else -1
         title_text = (names[i] if 0 <= i < len(names) else "%d" % (i + 1)) if i >= 0 else "PC %d" % program
+        if mode.get(program, 0):   # (a song's second mode: "DRUMS 2")
+            title_text += " %d" % (mode[program] + 1)
         big = max(2, min(7, 240 // (6 * max(1, len(title_text)))))   # (as big as fits: GUITAR at 6x, 36 x 72 px letters)
     if screen:
         for name in NAMES:
@@ -278,7 +289,12 @@ def pressed(name):
     elif kind == "pc":
         send_pc(cc)
         if is_songs(page) and name in TOP:   # the bottom row changes with the song
-            program = cc
+            buttons = config.PAGES[page][1]
+            if cc == program and mode_count(buttons, cc) > 1:   # the song you're on again: its next mode
+                mode[cc] = (mode.get(cc, 0) + 1) % mode_count(buttons, cc)
+            else:                                               # another song: in its first mode
+                program = cc
+                mode[cc] = 0
             show()
     elif kind == "note":   # sounds while held (released() ends it)
         send_note(cc, s[4] if len(s) > 4 else 127)

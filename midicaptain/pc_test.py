@@ -42,8 +42,10 @@ sys.modules["rotaryio"] = rotaryio
 script = []
 def tap(n): script.extend([("down", n), ("wait",), ("up", n), ("wait",)])
 def turn(k=1): script.extend([("turn", k), ("wait",)])
-# SONGS page, Drums (PC 0): Rec (MMC), Start (MMC stop + locate + play), Kick (note on / off), TC (CC 91)
+# SONGS page, Drums (PC 0, mode 1): Rec (MMC), Start (MMC stop + locate + play), Kick (note on / off), TC (CC 91)
 tap("A"); tap("B"); tap("C"); tap("4")
+tap("2"); tap("3")                         # Drums' mode 1: top 2 / 3 = shortcuts 1 / 2 (CC 89 / 90)
+tap("1")                                   # Drum again: Drums' mode 2 (the songs' layout; PC 0 again)
 tap("2")                                   # Bass (PC 1): the bottom row changes
 tap("DOWN"); tap("DOWN"); tap("A")         # Undo (CC 110), then Redo (CC 111), then Rec (MMC)
 turn(); tap("4")                           # MPC page: Mute 5 toggle (CC 101)
@@ -71,6 +73,8 @@ want = ["f0 7f 7f 06 06 f7",                                                   #
         "f0 7f 7f 06 01 f7", "f0 7f 7f 06 44 06 01 00 00 00 00 00 f7", "f0 7f 7f 06 03 f7",   # Start
         "90 25 7f", "90 25 00",                                                     # Kick held, released (A01 = 37)
         "b0 5b 7f",                                                                 # TC = shortcut 3
+        "b0 59 7f", "b0 5a 7f",                                                     # Short 1, Short 2
+        "c0 00",                                                                    # Drum again: mode 2
         "c0 01",                                                                    # Bass
         "b0 6e 7f", "b0 6f 7f", "f0 7f 7f 06 06 f7",                                # Undo, Redo, Rec
         "b0 1f 7f", "b0 6a 7f", "b0 14 00", "b0 5b 7f",                             # Mute 5, Cycle, Bank 0, Short 3

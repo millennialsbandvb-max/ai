@@ -34,6 +34,9 @@ PAGES = [
         "names": ["DRUMS", "BASS", "GUITAR", "KEYS", "VOICE"],   # shown big on the screen
         "labels": ["Drum", "Bass", "Gtr", "Keys", "Vox"],        # over the switches (4 letters fit)
         "colours": [PURPLE, CYAN, GREEN, AMBER, PINK],   # each song's colour (its switch's light, the screen's background)
+        # Two modes a song: tap the song you're on to flip (its title shows "2"); picking a song starts it in its first.
+        # Drums: its own switches first (Bass / Guitar / Keys / Voice from mode 2), then the songs' layout.
+        "modes": {0: [0, "default"]},
         "bottom": {
             "default": {   # every program but those listed below: the MPC's transport (MMC) and the looper's Undo / Redo
                 "A": ("Rec", "mmc", 6, RED),
@@ -48,8 +51,10 @@ PAGES = [
                 "C": ("Kick", "note", pad("A01"), WHITE),
                 "D": ("Snr", "note", pad("A02"), YELLOW),
                 "DOWN": ("Hat", "note", pad("A03"), ORANGE),
+                "2": ("Short 1", "press", 89, CYAN),          # top 2 / 3 on Drums: the remote's shortcuts 1 and 2
+                "3": ("Short 2", "press", 90, CYAN),
                 "4": ("TC", "press", 91, CYAN),               # top 4 on Drums: the remote's shortcut 3 (Timing Correct is recorded into it)
-                "UP": ("Open Hat", "note", pad("A04"), PINK),  # top UP on Drums: open hi-hat (Keys / Voice: from Bass or Guitar)
+                "UP": ("Open Hat", "note", pad("A04"), PINK),  # top UP on Drums: open hi-hat
             },
         },
     }),
