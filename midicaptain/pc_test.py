@@ -1,5 +1,5 @@
-# PC test of code.py: stand-ins for the board (switches, LEDs, USB / DIN MIDI); taps every switch on every page
-# and checks the CCs sent. Run: python3 -I midicaptain/pc_test.py
+# PC test of code.py: stand-ins for the board (switches, wheel, LEDs, USB / DIN MIDI); presses switches on every page
+# (songs page: MMC, notes, Program Change, Undo / Redo) and checks the MIDI sent on both outputs. Run: python3 -I midicaptain/pc_test.py
 import sys, types
 import os
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,20 +33,32 @@ for name, m in (("board", board), ("microcontroller", microcontroller), ("digita
     sys.modules[name] = m
 import time as _t
 clock = [0.0]
-PIN = {"1": 1, "2": 25, "3": 24, "4": 23, "UP": 20, "A": 9, "B": 10, "C": 11, "D": 18, "DOWN": 19}
+PIN = {"1": 1, "2": 25, "3": 24, "4": 23, "UP": 20, "A": 9, "B": 10, "C": 11, "D": 18, "DOWN": 19, "WHEEL": 0}
+class Wheel:   # rotaryio stand-in: the script turns it
+    position = 0
+    def __init__(s, *a, **k): pass
+rotaryio = types.ModuleType("rotaryio"); rotaryio.IncrementalEncoder = Wheel
+sys.modules["rotaryio"] = rotaryio
 script = []
 def tap(n): script.extend([("down", n), ("wait",), ("up", n), ("wait",)])
-for n in ["1", "2", "3", "4", "A", "B", "C", "D"]: tap(n)                 # LOOPER
-tap("UP"); tap("1"); tap("2"); tap("3"); tap("3"); tap("4"); tap("4"); tap("A"); tap("A")   # RIG
-tap("UP"); tap("4"); tap("A")                                              # FX + MPC
-tap("UP"); tap("1")                                                        # wraps back to LOOPER
-class Done(Exception): pass
+def turn(k=1): script.extend([("turn", k), ("wait",)])
+# SONGS page, Drums (PC 0): Rec (MMC), Start (MMC stop + locate + play), Kick (note on / off), TC (CC 91)
+tap("A"); tap("B"); tap("C"); tap("4")
+tap("2")                                   # Bass (PC 1): the bottom row changes
+tap("DOWN"); tap("DOWN"); tap("A")         # Undo (CC 110), then Redo (CC 111), then Rec (MMC)
+turn(); tap("4")                           # MPC page: Mute 5 toggle (CC 101)
+turn(); tap("1")                           # LOOPER: Cycle (CC 106)
+turn(); tap("4")                           # RIG: Bank step (CC 20 = 0)
+turn(); tap("C")                           # FX + MPC: shortcut 3 (CC 91)
+tap("WHEEL"); tap("1")                     # the wheel's push: back to SONGS; 1 = Drums (PC 0)
+class Done(BaseException): pass            # (code.py's loop catches Exception)
 def sleep(dt):
     clock[0] += 0.05
     if not script: raise Done
     step = script.pop(0)
     if step[0] == "down": pins[PIN[step[1]]].value = False
     elif step[0] == "up": pins[PIN[step[1]]].value = True
+    elif step[0] == "turn": Wheel.position += step[1]
 fake_time = types.ModuleType("time"); fake_time.monotonic = lambda: clock[0]; fake_time.sleep = sleep
 sys.modules["time"] = fake_time
 try:
@@ -55,10 +67,16 @@ except Done:
     pass
 usb = [b.hex(" ") for t, b in sent if t == "usb"]
 din = [b.hex(" ") for t, b in sent if t == "din"]
-want = ["b0 6a 7f", "b0 6b 7f", "b0 6c 7f", "b0 6d 7f", "b0 6e 7f", "b0 6f 7f", "b0 70 7f", "b0 71 7f",
-        "b0 19 7f", "b0 18 7f", "b0 1a 7f", "b0 1a 00", "b0 14 00", "b0 14 01", "b0 51 7f", "b0 51 00",
-        "b0 72 7f", "b0 59 7f", "b0 6a 7f"]
+want = ["f0 7f 7f 06 06 f7",                                                   # Rec (MMC)
+        "f0 7f 7f 06 01 f7", "f0 7f 7f 06 44 06 01 00 00 00 00 00 f7", "f0 7f 7f 06 03 f7",   # Start
+        "90 25 7f", "90 25 00",                                                     # Kick held, released (A01 = 37)
+        "b0 5b 7f",                                                                 # TC = shortcut 3
+        "c0 01",                                                                    # Bass
+        "b0 6e 7f", "b0 6f 7f", "f0 7f 7f 06 06 f7",                                # Undo, Redo, Rec
+        "b0 65 7f", "b0 6a 7f", "b0 14 00", "b0 5b 7f",                             # Mute 5, Cycle, Bank 0, Short 3
+        "c0 00"]                                                                    # back on SONGS: Drums
 print("usb:", usb)
+if usb != want: print("want:", want)
 ok = usb == want and din == want
 print("PASSED" if ok else "FAILED")
 sys.exit(0 if ok else 1)

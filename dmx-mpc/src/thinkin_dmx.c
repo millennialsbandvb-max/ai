@@ -442,7 +442,7 @@ static void do_save(Plugin *s) {   /* (mu held) */
             if (e->d_name[0] == '.') continue;
             char p[300];
             snprintf(p, sizeof p, "/media/%.200s", e->d_name);
-            if (access(p, W_OK) == 0) { snprintf(dir, sizeof dir, "%s", p); break; }
+            if (drive_ok(p)) { snprintf(dir, sizeof dir, "%s", p); break; }
         }
         if (d) closedir(d);
         if (!dir[0]) { snprintf(s->istat, sizeof s->istat, "No USB drive found: plug one in to save"); text_changed(s, kIStat); return; }

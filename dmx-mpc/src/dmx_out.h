@@ -19,6 +19,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <termios.h>
+#include "../../tools/drive_ok.h"   /* (logs / saves: not the MIDI Captain's CIRCUITPY drive) */
 #include <time.h>
 #include <unistd.h>
 
@@ -212,7 +213,7 @@ static void find_log(DmxOut *o) {   /* the first drive we can write to (DMX_LOG:
         if (e->d_name[0] == '.') continue;
         char p[300];
         snprintf(p, sizeof p, "/media/%.200s", e->d_name);
-        if (access(p, W_OK) == 0) { snprintf(o->logpath, sizeof o->logpath, "%s/thinkin-dmx-log.txt", p); break; }
+        if (drive_ok(p)) { snprintf(o->logpath, sizeof o->logpath, "%s/thinkin-dmx-log.txt", p); break; }
     }
     closedir(d);
     if (!o->logpath[0] && access("/sdcard", W_OK) == 0) snprintf(o->logpath, sizeof o->logpath, "/sdcard/thinkin-dmx-log.txt");

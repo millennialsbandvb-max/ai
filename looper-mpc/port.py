@@ -42,6 +42,7 @@ s = s.replace(top, '''extern "C" int mpc_ext_midi_read(unsigned* pos,unsigned ch
 extern "C" int mpc_panel_midi_read(unsigned* pos,unsigned char msg[3]) __attribute__((weak,visibility("default")));
 #include <glob.h>
 #include <unistd.h>
+#include "drive_ok.h"   // (tools/: not the MIDI Captain's CIRCUITPY drive)
 #include "direct_midi.h"   // (tools/: the controllers read directly when the add-on isn't in MPC)
 #define LOOPER_FOOT_CC 106
 #define LOOPER_FOLLOW (StartRecordFirst+4)
@@ -125,7 +126,7 @@ s = s.replace(proc, '''    unsigned footPos_=0xffffffffu;unsigned char footHigh_
         if(h-tlogTail_>tlogs_.size())tlogTail_=h-unsigned(tlogs_.size());
         std::string path;if(const char* e=std::getenv("LOOPER_LOG"))path=e;
         else{glob_t g{};if(::glob("/media/*",GLOB_ONLYDIR,nullptr,&g)==0)for(size_t i=0;i<g.gl_pathc&&path.empty();++i){
-                std::string d=g.gl_pathv[i];if(d.find("az01-internal")==std::string::npos&&::access(d.c_str(),W_OK)==0)path=d+"/mpc-looper-transport.txt";}
+                std::string d=g.gl_pathv[i];if(d.find("az01-internal")==std::string::npos&&drive_ok(d.c_str()))path=d+"/mpc-looper-transport.txt";}
             globfree(&g);if(path.empty())path=root_+"/mpc-looper-transport.txt";}
         {std::error_code ec;if(std::filesystem::file_size(path,ec)>400000&&!ec){tlogTail_=h;return;}}
         if(FILE* f=std::fopen(path.c_str(),"a")){
@@ -345,6 +346,7 @@ ms.write_text(m)
 # tools/direct_midi.h next to the source (both our build and upstream's Makefile find it there)
 import shutil
 shutil.copy(pathlib.Path(__file__).resolve().parent.parent / "tools/direct_midi.h", p.parent / "direct_midi.h")
+shutil.copy(pathlib.Path(__file__).resolve().parent.parent / "tools/drive_ok.h", p.parent / "drive_ok.h")
 # our Follow MPC Buttons + 131 ring parameters + Count In make 255: upstream's integration test counts them
 t = p.parent.parent / "tests/integration_test.cpp"
 tt = t.read_text()
