@@ -2,7 +2,7 @@
 # Switches: top row 1 2 3 4, bottom row A B C D; UP / DOWN change the page.
 # A switch is (label, kind, cc[, colour]):
 #   "press"  sends CC value 127 on each press (the MPC side acts on every press)
-#   "toggle" sends 127 / 0 on alternate presses, its LEDs bright while 127 (e.g. an effect's bypass)
+#   "toggle" sends 127 / 0 on alternate presses, its LEDs bright while 127 (e.g. an effect's bypass); a 5th item 1 = starts on
 #   "step"   sends 0, 1, 2 ... (wraps at the 4th item) on each press (0dd Rig's bank)
 #   "mmc"    MIDI Machine Control, the MPC's own transport (no 0dd Rig needed): 3 Play, 1 Stop, 6 Record
 #   "mmc_start" the MPC's Play Start (stop, back to the start, play)
@@ -36,7 +36,7 @@ PAGES = [
         "colours": [PURPLE, CYAN, GREEN, AMBER, PINK],   # each song's colour (its switch's light, the screen's background)
         # Two modes a song: tap the song you're on to flip (its title shows "2"); picking a song starts it in its first.
         # Drums: its own switches first (Bass / Guitar / Keys / Voice from mode 2), then the songs' layout.
-        "modes": {0: [0, "default"], 2: ["default", "gtr2"]},   # Guitar: tap Gtr again for its rig page
+        "modes": {0: [0, "default"], 2: ["default", "gtr2"], 4: ["default", "vox2"]},   # Guitar: its rig page; Voice: inserts
         "bottom": {
             "default": {   # every program but those listed below: the MPC's transport (MMC) and the looper's Undo / Redo
                 "A": ("Rec", "mmc", 6, RED),
@@ -55,6 +55,18 @@ PAGES = [
                 "C": ("Start", "mmc_start", 0, WHITE),
                 "D": ("Stop", "mmc", 1, DARK_BLUE),
                 "DOWN": ("Clear", "press", 112, PURPLE),   # the looper's Clear
+            },
+            "vox2": {      # Voice's mode 2: the track's inserts 1-4 on / off (MIDI Learn each on the MPC: CC 16-19, 127 on / 0 off;
+                           # they start lit = on, so the first press turns one off); Vox stays, to flip back
+                "1": ("Ins 1", "toggle", 16, CYAN, 1),
+                "2": ("Ins 2", "toggle", 17, CYAN, 1),
+                "3": ("Ins 3", "toggle", 18, CYAN, 1),
+                "4": ("Ins 4", "toggle", 19, CYAN, 1),
+                "A": ("Rec", "mmc", 6, RED),
+                "B": ("Play", "mmc", 3, GREEN),
+                "C": ("Start", "mmc_start", 0, WHITE),
+                "D": ("Stop", "mmc", 1, DARK_BLUE),
+                "DOWN": ("Undo", "undo", 110, PURPLE, 111, YELLOW),
             },
             0: {           # PC 0 (Drums): record, play from the start, drum pads A01 / A02 / A03 / A04, Timing Correct (a top switch can be listed too)
                 "A": ("Rec", "mmc", 6, RED),

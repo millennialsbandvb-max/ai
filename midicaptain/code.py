@@ -163,6 +163,14 @@ BG_LEVEL = getattr(config, "BG_LEVEL", 0.6)   # a song's background: its colour 
 undo_next_redo = False   # an "undo" switch cycles: Undo, then Redo, then Undo...
 mode = {}                # program -> its mode (0 = the first); tapping the song you're on flips it
 
+def skey(name):   # a switch's toggle / step state: per page, and on a songs page per song and mode too
+    if is_songs(page):
+        return (page, name, program, mode.get(program, 0))
+    return (page, name)
+
+def toggled(name, s):   # a toggle's state; its 5th item 1 = starts on (lit; the first press sends 0)
+    return state.get(skey(name), s[4] if len(s) > 4 else 0)
+
 def is_songs(p):   # a page whose top row picks a Program Change and whose bottom row follows it
     return isinstance(config.PAGES[p][1], dict) and "programs" in config.PAGES[p][1]
 
@@ -231,7 +239,7 @@ def show():
             s = spec(page, name)
             text = s[0] if s else ""
             if s and s[1] == "step":
-                text = "%s %d" % (s[0], state.get((page, name), 0))
+                text = "%s %d" % (s[0], state.get(skey(name), 0))
             screen[1][name].text = fit(text)
             screen[1][name].color = 0xFFFFFF
         screen[0].text = title_text
@@ -253,7 +261,7 @@ def paint():
             k = 0
         elif flash.get(name, 0) > now:
             k = 1.0
-        elif s[1] == "toggle" and state.get((page, name), 0):
+        elif s[1] == "toggle" and toggled(name, s):
             k = 1.0
         elif s[1] == "pc" and is_songs(page) and s[2] == program:   # (the chosen song lit)
             k = 1.0
@@ -302,13 +310,13 @@ def pressed(name):
     elif kind == "press":
         send_cc(cc, 127)
     elif kind == "toggle":
-        v = 1 - state.get((page, name), 0)
-        state[(page, name)] = v
+        v = 1 - toggled(name, s)
+        state[skey(name)] = v
         send_cc(cc, 127 if v else 0)
     elif kind == "step":
         count = s[4] if len(s) > 4 else 128
-        v = (state.get((page, name), -1) + 1) % count
-        state[(page, name)] = v
+        v = (state.get(skey(name), -1) + 1) % count
+        state[skey(name)] = v
         send_cc(cc, v)
         show()
 

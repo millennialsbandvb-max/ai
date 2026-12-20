@@ -51,6 +51,9 @@ tap("DOWN"); tap("DOWN"); tap("A")         # Undo (CC 110), then Redo (CC 111), 
 tap("3"); tap("3")                         # Guitar (PC 2), then Gtr again: its mode 2
 tap("1"); tap("4"); tap("DOWN")            # Rig < (CC 25), FX1 on (CC 81), Clear (CC 112)
 tap("3")                                   # Gtr again: back to mode 1
+tap("UP"); tap("UP")                       # Voice (PC 4), then Vox again: its inserts
+tap("1"); tap("1"); tap("4")               # Insert 1 off (CC 16 = 0), on again (127), Insert 4 off (CC 19 = 0)
+tap("UP")                                  # Vox again: back to mode 1
 turn(); tap("4")                           # MPC page: Mute 5 toggle (CC 101)
 turn(); tap("1")                           # LOOPER: Cycle (CC 106)
 turn(); tap("4")                           # RIG: Bank step (CC 20 = 0)
@@ -83,6 +86,9 @@ want = ["f0 7f 7f 06 06 f7",                                                   #
         "c0 02", "c0 02",                                                           # Guitar, Gtr again (mode 2)
         "b0 19 7f", "b0 51 7f", "b0 70 7f",                                         # Rig <, FX1 on, Clear
         "c0 02",                                                                    # Gtr again (mode 1)
+        "c0 04", "c0 04",                                                           # Voice, Vox again (mode 2)
+        "b0 10 00", "b0 10 7f", "b0 13 00",                                         # Insert 1 off, on, Insert 4 off
+        "c0 04",                                                                    # Vox again (mode 1)
         "b0 1f 7f", "b0 6a 7f", "b0 14 00", "b0 5b 7f",                             # Mute 5, Cycle, Bank 0, Short 3
         "c0 00"]                                                                    # back on SONGS: Drums
 print("usb:", usb)
