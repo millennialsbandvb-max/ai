@@ -48,8 +48,9 @@ PAGES = [
                 "D": ("Stop", "mmc", 1, DARK_BLUE),
                 "DOWN": ("Undo", "undo", 110, PURPLE, 111, YELLOW),   # cycles: Undo (CC 110, purple), then Redo (CC 111, yellow)
             },
-            "short1": {    # Bass's and Keys' mode 2: the songs' layout with the remote's shortcut 1 on top 1 (where Drum is)
-                "1": ("Short 1", "press", 89, CYAN),
+            "short1": {    # Bass's and Keys' mode 2: the songs' layout with the remote's shortcut 1 on top UP (where Vox is;
+                           # Voice is reached from Guitar)
+                "UP": ("Short 1", "press", 89, CYAN),
                 "A": ("Rec", "mmc", 6, RED),
                 "B": ("Play", "mmc", 3, GREEN),
                 "C": ("Start", "mmc_start", 0, WHITE),

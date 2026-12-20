@@ -49,7 +49,7 @@ tap("A"); tap("B"); tap("C"); tap("4")
 tap("2"); tap("3")                         # Drums' pads page: top 2 / 3 = shortcuts 1 / 2 (CC 89 / 90)
 tap("1")                                   # Drum again: back to the songs' layout (PC 0 again)
 tap("2")                                   # Bass (PC 1): the bottom row changes
-tap("2"); tap("1"); tap("2")               # Bass again: its mode 2, Short 1 (CC 89), Bass again: back
+tap("2"); tap("UP"); tap("2")              # Bass again: its mode 2, Short 1 on UP (CC 89), Bass again: back
 tap("DOWN"); tap("DOWN"); tap("A")         # Undo (CC 110), then Redo (CC 111), then Rec (MMC)
 tap("3"); tap("3")                         # Guitar (PC 2), then Gtr again: its mode 2
 tap("1"); tap("4"); tap("DOWN")            # Rig < (CC 25), FX1 on (CC 81), Clear (CC 112)
