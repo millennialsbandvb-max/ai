@@ -73,7 +73,7 @@ want = ["f0 7f 7f 06 06 f7",                                                   #
         "b0 5b 7f",                                                                 # TC = shortcut 3
         "c0 01",                                                                    # Bass
         "b0 6e 7f", "b0 6f 7f", "f0 7f 7f 06 06 f7",                                # Undo, Redo, Rec
-        "b0 65 7f", "b0 6a 7f", "b0 14 00", "b0 5b 7f",                             # Mute 5, Cycle, Bank 0, Short 3
+        "b0 1f 7f", "b0 6a 7f", "b0 14 00", "b0 5b 7f",                             # Mute 5, Cycle, Bank 0, Short 3
         "c0 00"]                                                                    # back on SONGS: Drums
 print("usb:", usb)
 if usb != want: print("want:", want)

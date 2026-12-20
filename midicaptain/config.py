@@ -53,15 +53,16 @@ PAGES = [
             },
         },
     }),
-    ("MPC", {      # the MPC itself (Preferences > MIDI/Sync: this input on, Receive MMC ticked); mutes by MIDI Learn
+    ("MPC", {      # the MPC itself (Preferences > MIDI/Sync: this input on, Receive MMC ticked); mutes by MIDI Learn on CC 27-31
+                   # (free: none of our plugins use them; 102-105 were Chr0ma Console's module switches)
         "1": ("Play", "mmc", 3, GREEN),
         "2": ("Stop", "mmc", 1, WHITE),
         "3": ("Rec", "mmc", 6, RED),
-        "4": ("Mute 5", "toggle", 101, AMBER),
-        "A": ("Mute 1", "toggle", 102, AMBER),
-        "B": ("Mute 2", "toggle", 103, AMBER),
-        "C": ("Mute 3", "toggle", 104, AMBER),
-        "D": ("Mute 4", "toggle", 105, AMBER),
+        "4": ("Mute 5", "toggle", 31, AMBER),
+        "A": ("Mute 1", "toggle", 27, AMBER),
+        "B": ("Mute 2", "toggle", 28, AMBER),
+        "C": ("Mute 3", "toggle", 29, AMBER),
+        "D": ("Mute 4", "toggle", 30, AMBER),
     }),
     ("LOOPER", {   # MPC Looper (CC 106-113)
         "1": ("Cycle", "press", 106, CYAN),
