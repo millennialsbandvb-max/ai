@@ -35,8 +35,8 @@ PAGES = [
         "labels": ["Drum", "Bass", "Gtr", "Keys", "Vox"],        # over the switches (4 letters fit)
         "colours": [PURPLE, CYAN, GREEN, AMBER, PINK],   # each song's colour (its switch's light, the screen's background)
         # Two modes a song: tap the song you're on to flip (its title shows "2"); picking a song starts it in its first.
-        # Drums: its own switches first (Bass / Guitar / Keys / Voice from mode 2), then the songs' layout.
-        "modes": {0: [0, "default"], 2: ["default", "gtr2"], 4: ["default", "vox2"]},   # Guitar: its rig page; Voice: inserts
+        # Drums: the songs' layout first, then (tap Drum) its own: pads, shortcuts, TC.
+        "modes": {0: ["default", 0], 2: ["default", "gtr2"], 4: ["default", "vox2"]},   # Guitar: its rig page; Voice: inserts
         "bottom": {
             "default": {   # every program but those listed below: the MPC's transport (MMC) and the looper's Undo / Redo
                 "A": ("Rec", "mmc", 6, RED),
