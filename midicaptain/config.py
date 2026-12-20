@@ -23,6 +23,9 @@ NOTE_CHANNEL = 1     # the channel the "note" switches play on (the drum plugin'
 CHANNEL = 1          # MIDI channel 1-16: set 0dd Rig's MIDI Ch to the same (the looper follows 0dd Rig)
 BRIGHT = 0.25        # LED brightness 0..1
 START_PAGE = 0
+BG_LEVEL = 0.6       # a song's screen background: its colour at this brightness
+ALT_BG_LEVEL = 0.35  # a song's second page (DRUMS 2 ...): darker, to tell it's swapped
+ALT_PALE = 0.4       # ... and its switch lights mixed this much toward white (0 = same as the first page)
 
 RED, GREEN, BLUE, AMBER, WHITE, CYAN, PURPLE = 0xFF0000, 0x00FF00, 0x0040FF, 0xFF8000, 0xFFFFFF, 0x00FFFF, 0xA000FF
 PINK = 0xFF2080

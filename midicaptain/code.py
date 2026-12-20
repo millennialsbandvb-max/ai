@@ -160,6 +160,15 @@ playing = {} # switch -> the note it's sounding (so its Note Off is right even i
 program = getattr(config, "START_PROGRAM", 0)   # the song page's chosen Program Change (its top row)
 CYAN_PC = 0x00FFFF
 BG_LEVEL = getattr(config, "BG_LEVEL", 0.6)   # a song's background: its colour at this brightness (white text reads on it)
+ALT_BG_LEVEL = getattr(config, "ALT_BG_LEVEL", 0.35)   # a song's second page: the same colour, darker
+ALT_PALE = getattr(config, "ALT_PALE", 0.4)            # ... and every switch's light mixed this much toward white
+
+def second_page():   # a songs page showing a song's second mode (DRUMS 2 ...)
+    return is_songs(page) and mode.get(program, 0) > 0
+
+def pale(colour, k):   # colour mixed k of the way toward white
+    r, g, b = (colour >> 16) & 255, (colour >> 8) & 255, colour & 255
+    return (int(r + (255 - r) * k) << 16) | (int(g + (255 - g) * k) << 8) | int(b + (255 - b) * k)
 undo_next_redo = False   # an "undo" switch cycles: Undo, then Redo, then Undo...
 mode = {}                # program -> its mode (0 = the first); tapping the song you're on flips it
 
@@ -247,7 +256,7 @@ def show():
         screen[0].scale = big
         screen[0].x = max(0, (240 - 6 * big * len(title_text)) // 2)
 
-        screen[2][0] = scale(song_colour(program), BG_LEVEL) if is_songs(page) else 0x000000
+        screen[2][0] = scale(song_colour(program), ALT_BG_LEVEL if second_page() else BG_LEVEL) if is_songs(page) else 0x000000
     paint()
 
 def paint():
@@ -268,7 +277,7 @@ def paint():
         else:
             k = 0.12
         for px in PIXELS[name]:
-            leds[px] = scale(colour, k)
+            leds[px] = scale(pale(colour, ALT_PALE) if second_page() else colour, k)
     leds.show()
 
 def pressed(name):
