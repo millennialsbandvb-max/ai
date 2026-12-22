@@ -10,7 +10,7 @@
 #   "note"   a MIDI note while held (velocity 127, or a 5th item), on NOTE_CHANNEL: e.g. a drum program's pad
 #   "undo"   cycles: its CC (Undo), then the 5th item's CC (Redo, shown in the 6th item's colour); other switches reset it
 # MPC buttons by CC (the firmware presses them, with the codes learned on the remote page's Learn buttons):
-#   CC 115 Undo, 116 Redo (SHIFT + UNDO), 117 Tap Tempo; CC 89-92 = the remote's recorded shortcuts 1-4
+#   CC 115 Undo, 116 Redo (SHIFT + UNDO), 117 Tap Tempo; CC 89-92 = the remote's recorded shortcuts 1-4: 1 Clear Track, 2 TC Do, 3 TC (Timing Correct), 4 Tap
 #   None     nothing on that switch
 
 # Drum pads: the MPC drum program's pad note map. "classic" = a new drum program's default (A01 37, A02 36, A03 42,
@@ -54,7 +54,7 @@ PAGES = [
                            # Undo, TC (shortcut 3), shortcut 1 on top (2, 3, 4); Rec on B
                 "2": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
                 "3": ("TC", "press", 91, CYAN),               # the remote's shortcut 3 (Timing Correct is recorded into it)
-                "4": ("Short 1", "press", 89, CYAN),          # the remote's shortcut 1
+                "4": ("Clr Trk", "press", 89, CYAN),          # the remote's shortcut 1
                 "UP": ("Open Hat", "note", pad("A04"), PINK),
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Kick", "note", pad("A01"), WHITE),
@@ -62,7 +62,7 @@ PAGES = [
                 "DOWN": ("Hat", "note", pad("A03"), ORANGE),
             },
             1: {           # Bass
-                "UP": ("Short 1", "press", 89, CYAN),
+                "UP": ("Clr Trk", "press", 89, CYAN),
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
             },
@@ -77,7 +77,7 @@ PAGES = [
                 "DOWN": ("Clear", "press", 112, WHITE),
             },
             3: {           # Keys
-                "UP": ("Short 1", "press", 89, CYAN),
+                "UP": ("Clr Trk", "press", 89, CYAN),
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
             },
@@ -91,10 +91,10 @@ PAGES = [
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
             },
             5: {           # Extra: the remote's 4 recorded shortcuts (CC 89-92; 3 = Timing Correct)
-                "2": ("Short 1", "press", 89, CYAN),
-                "3": ("Short 2", "press", 90, CYAN),
+                "2": ("Clr Trk", "press", 89, CYAN),
+                "3": ("TC Do", "press", 90, CYAN),
                 "4": ("TC", "press", 91, CYAN),
-                "UP": ("Short 4", "press", 92, CYAN),
+                "UP": ("Tap", "press", 92, CYAN),
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
             },
@@ -137,9 +137,9 @@ PAGES = [
         "2": ("FX6 Off", "toggle", 87, RED),
         "3": ("Amp Off", "toggle", 85, RED),
         "4": ("MPC Btns", "press", 114, WHITE),   # the looper's Follow MPC Buttons on / off
-        "A": ("Short 1", "press", 89, CYAN),      # the remote's recorded shortcuts 1-4
-        "B": ("Short 2", "press", 90, CYAN),
-        "C": ("Short 3", "press", 91, CYAN),
-        "D": ("Short 4", "press", 92, CYAN),
+        "A": ("Clr Trk", "press", 89, CYAN),      # the remote's recorded shortcuts 1-4
+        "B": ("TC Do", "press", 90, CYAN),
+        "C": ("TC", "press", 91, CYAN),
+        "D": ("Tap", "press", 92, CYAN),
     }),
 ]
