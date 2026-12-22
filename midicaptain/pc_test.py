@@ -42,15 +42,21 @@ sys.modules["rotaryio"] = rotaryio
 script = []
 def tap(n): script.extend([("down", n), ("wait",), ("up", n), ("wait",)])
 def turn(k=1): script.extend([("turn", k), ("wait",)])
-# SONGS page, Drums (PC 0): Rec (MMC), Start (MMC stop + locate + play), Kick (note on / off), TC (CC 91)
-tap("A"); tap("B"); tap("C"); tap("4")
-tap("2")                                   # Bass (PC 1): the bottom row changes
-tap("DOWN"); tap("DOWN"); tap("A")         # Undo (CC 110), then Redo (CC 111), then Rec (MMC)
-turn(); tap("4")                           # MPC page: Tap Tempo (CC 117)
+# SONGS page: A / 4 = previous / next song. Drums (PC 0): Kick (note on / off), Rec (MMC), TC (CC 91), the MPC's Undo then Redo
+tap("1"); tap("B"); tap("D"); tap("C"); tap("C")
+tap("4")                                   # next: Bass (PC 1)
+tap("UP")                                  # Short 1 (CC 89)
+tap("4")                                   # next: Guitar (PC 2)
+tap("1"); tap("UP"); tap("C"); tap("D"); tap("DOWN")   # FX1 on (CC 81), FX4 on (CC 84), Undo, Redo, Clear (110 / 111 / 112)
+tap("4"); tap("4")                         # Keys (PC 3), Voice (PC 4)
+tap("1"); tap("1"); tap("UP")              # Insert 1 off (CC 16 = 0), on again (127), Insert 4 off (CC 19 = 0)
+tap("4"); tap("4")                         # Song 6 (PC 5), then round to Drums (PC 0)
+tap("A")                                   # previous: Song 6 (PC 5)
+turn(); tap("4")                           # MPC page: Mute 5 toggle (CC 101)
 turn(); tap("1")                           # LOOPER: Cycle (CC 106)
 turn(); tap("4")                           # RIG: Bank step (CC 20 = 0)
 turn(); tap("C")                           # FX + MPC: shortcut 3 (CC 91)
-tap("WHEEL"); tap("1")                     # the wheel's push: back to SONGS; 1 = Drums (PC 0)
+tap("WHEEL"); tap("4")                     # the wheel's push: back to SONGS (on Song 6); next = Drums (PC 0)
 class Done(BaseException): pass            # (code.py's loop catches Exception)
 def sleep(dt):
     clock[0] += 0.05
@@ -67,13 +73,16 @@ except Done:
     pass
 usb = [b.hex(" ") for t, b in sent if t == "usb"]
 din = [b.hex(" ") for t, b in sent if t == "din"]
-want = ["f0 7f 7f 06 06 f7",                                                   # Rec (MMC)
-        "f0 7f 7f 06 01 f7", "f0 7f 7f 06 44 06 01 00 00 00 00 00 f7", "f0 7f 7f 06 03 f7",   # Start
-        "90 25 7f", "90 25 00",                                                     # Kick held, released (A01 = 37)
-        "b0 5b 7f",                                                                 # TC = shortcut 3
-        "c0 01",                                                                    # Bass
-        "b0 73 7f", "b0 74 7f", "f0 7f 7f 06 06 f7",                                # MPC Undo, Redo, Rec
-        "b0 75 7f", "b0 6a 7f", "b0 14 00", "b0 5b 7f",                             # Tap, Cycle, Bank 0, Short 3
+want = ["90 25 7f", "90 25 00",                                              # Kick held, released (A01 = 37)
+        "f0 7f 7f 06 06 f7",                                                   # Rec (MMC)
+        "b0 5b 7f",                                                            # TC = shortcut 3
+        "b0 73 7f", "b0 74 7f",                                                # the MPC's Undo, then Redo (CC 115 / 116)
+        "c0 01", "b0 59 7f",                                                   # Bass, Short 1
+        "c0 02", "b0 51 7f", "b0 54 7f", "b0 6e 7f", "b0 6f 7f", "b0 70 7f",   # Guitar, FX1, FX4, Undo, Redo, Clear
+        "c0 03", "c0 04",                                                      # Keys, Voice
+        "b0 10 00", "b0 10 7f", "b0 13 00",                                    # Insert 1 off, on, Insert 4 off
+        "c0 05", "c0 00", "c0 05",                                             # Song 6, round to Drums, back to Song 6
+        "b0 75 7f", "b0 6a 7f", "b0 14 00", "b0 5b 7f",                             # Mute 5, Cycle, Bank 0, Short 3
         "c0 00"]                                                                    # back on SONGS: Drums
 print("usb:", usb)
 if usb != want: print("want:", want)
