@@ -47,8 +47,8 @@ tap("C"); tap("B"); tap("3"); tap("2"); tap("2")
 tap("1")                                   # next: Bass (PC 1)
 tap("UP")                                  # Short 1 (CC 89)
 tap("1")                                   # next: Guitar (PC 2)
-tap("3"); tap("UP"); tap("C"); tap("D"); tap("DOWN")   # FX1 on (CC 81), FX3 on (CC 83), Undo, Redo, Clear (110 / 111 / 112)
-tap("2"); tap("3"); tap("UP"); tap("2")   # Swap to Guitar 2 (no PC): Rig < (CC 25), Clear Track (CC 89); Swap back
+tap("2"); tap("3"); tap("C"); tap("D"); tap("DOWN")   # FX1 on (CC 81), FX2 on (CC 82), Undo, Redo, Clear (110 / 111 / 112)
+tap("4"); tap("2"); tap("UP"); tap("4")  # Swap to Guitar 2 (no PC): Rig < (CC 25), Clear Track (CC 89); Swap back
 tap("1"); tap("1")                         # Keys (PC 3), Voice (PC 4)
 tap("2"); tap("2"); tap("UP")              # Insert 1 off (CC 16 = 0), on again (127), Insert 4 off (CC 19 = 0)
 tap("1"); tap("1")                         # Extra (PC 5), then round to Drums (PC 0)
@@ -79,7 +79,7 @@ want = ["90 25 7f", "90 25 00",                                              # K
         "b0 5b 7f",                                                            # TC = shortcut 3
         "b0 73 7f", "b0 74 7f",                                                # the MPC's Undo, then Redo (CC 115 / 116)
         "c0 01", "b0 59 7f",                                                   # Bass, Short 1
-        "c0 02", "b0 51 7f", "b0 53 7f", "b0 6e 7f", "b0 6f 7f", "b0 70 7f",   # Guitar, FX1, FX3, Undo, Redo, Clear
+        "c0 02", "b0 51 7f", "b0 52 7f", "b0 6e 7f", "b0 6f 7f", "b0 70 7f",   # Guitar, FX1, FX2, Undo, Redo, Clear
         "b0 19 7f", "b0 59 7f",                                                     # Guitar 2: Rig <, Clear Track
         "c0 03", "c0 04",                                                      # Keys, Voice
         "b0 10 00", "b0 10 7f", "b0 13 00",                                    # Insert 1 off, on, Insert 4 off

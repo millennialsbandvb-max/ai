@@ -67,21 +67,21 @@ PAGES = [
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
             },
-            2: {           # Guitar: Swap (to Guitar 2), 0dd Rig's FX 1-3 on / off; Rec and the looper's Undo, Redo, Clear
-                "2": ("Swap", "swap", 0, WHITE),
-                "3": ("FX1", "toggle", 81, RED),
-                "4": ("FX2", "toggle", 82, RED),
-                "UP": ("FX3", "toggle", 83, RED),
+            2: {           # Guitar: 0dd Rig's FX 1-2, Swap (to Guitar 2), Clear Track (shortcut 1) above the looper's Clear;
+                           # Rec and the looper's Undo, Redo, Clear
+                "2": ("FX1", "toggle", 81, RED),
+                "3": ("FX2", "toggle", 82, RED),
+                "4": ("Swap", "swap", 0, WHITE),
+                "UP": ("Clr Trk", "press", 89, CYAN),
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "press", 110, PURPLE),
                 "D": ("Redo", "press", 111, YELLOW),
                 "DOWN": ("Clear", "press", 112, WHITE),
             },
-            "guitar2": {   # Guitar 2: Swap (back to Guitar), 0dd Rig's Rig < / >, Clear Track (shortcut 1) above the
-                           # looper's Clear; the same bottom row
-                "2": ("Swap", "swap", 0, WHITE),
-                "3": ("Rig <", "press", 25, BLUE),
-                "4": ("Rig >", "press", 24, BLUE),
+            "guitar2": {   # Guitar 2: Rig < / >, Swap (back to Guitar), Clear Track; the same bottom row
+                "2": ("Rig <", "press", 25, BLUE),
+                "3": ("Rig >", "press", 24, BLUE),
+                "4": ("Swap", "swap", 0, WHITE),
                 "UP": ("Clr Trk", "press", 89, CYAN),
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "press", 110, PURPLE),
