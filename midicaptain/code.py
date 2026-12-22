@@ -195,7 +195,7 @@ def spec(p, name):
                 n = progs[i % len(progs)]
                 labels = buttons.get("labels", ())
                 k = progs.index(n)
-                word = "Next" if nav[name] > 0 else "Prev"
+                word = "PC^" if nav[name] > 0 else "PCv"   # (nav +1 = PC up, -1 = PC down)
                 return ("%s %s" % (word, labels[k] if k < len(labels) else n), "song", nav[name], song_colour(n))
             return cycle_view(mine.get(name))
         if name in TOP and name in mine:   # (a track's own use of a top switch, e.g. Drums' 4 and UP; the other tracks reach those)

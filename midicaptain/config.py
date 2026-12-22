@@ -34,14 +34,14 @@ PINK = 0xFF2080
 YELLOW, ORANGE, BROWN, DARK_BLUE = 0xFFC000, 0xFF5000, 0x702008, 0x0000A0   # (as the LEDs show them)
 
 PAGES = [
-    ("TRACKS", {    # one page a track: A / 4 step through the tracks (PC 0-5, cycling; the Jamstik does Play / Start / Stop);
+    ("TRACKS", {    # one page a track: 1 / A step through the tracks (PC 0-5, cycling; the Jamstik does Play / Start / Stop);
                    # the other 8 switches are the track's own
         "programs": [0, 1, 2, 3, 4, 5],
         "names": ["DRUMS", "BASS", "GUITAR", "KEYS", "VOICE", "EXTRA"],   # shown big on the screen
         "labels": ["Drum", "Bass", "Gtr", "Keys", "Vox", "Xtra"],           # on the Prev / Next switches (4 letters fit)
         "colours": [PURPLE, CYAN, GREEN, AMBER, PINK, BLUE],   # each track's colour (the screen's background; Prev / Next light
                                                                # in the colour of the track they go to)
-        "nav": {"A": -1, "4": 1},   # A = the previous track, 4 = the next
+        "nav": {"A": -1, "1": 1},   # 1 (top row) = PC up, A (bottom row) = PC down
         "bottom": {
             # Undo on every track but Guitar = the MPC's own UNDO / REDO, pressed by the firmware on CC 115 / 116 (no
             # recorded shortcut needed: learn UNDO and SHIFT on the remote page); one switch, cycling Undo (purple) / Redo (yellow).
@@ -50,10 +50,10 @@ PAGES = [
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
             },
-            0: {           # Drums: pads A01-A04 on top (PAD_MAP), Rec, Undo, TC (shortcut 3), shortcut 1
-                "1": ("Kick", "note", pad("A01"), WHITE),
-                "2": ("Snr", "note", pad("A02"), YELLOW),
-                "3": ("Hat", "note", pad("A03"), ORANGE),
+            0: {           # Drums: pads A01-A04 on top (2, 3, 4, UP) (PAD_MAP), Rec, Undo, TC (shortcut 3), shortcut 1
+                "2": ("Kick", "note", pad("A01"), WHITE),
+                "3": ("Snr", "note", pad("A02"), YELLOW),
+                "4": ("Hat", "note", pad("A03"), ORANGE),
                 "UP": ("Open Hat", "note", pad("A04"), PINK),
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
@@ -66,9 +66,9 @@ PAGES = [
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
             },
             2: {           # Guitar: 0dd Rig's FX 1-4 on / off on top; Rec and the looper's Undo, Redo, Clear (one switch each)
-                "1": ("FX1", "toggle", 81, RED),
-                "2": ("FX2", "toggle", 82, RED),
-                "3": ("FX3", "toggle", 83, RED),
+                "2": ("FX1", "toggle", 81, RED),
+                "3": ("FX2", "toggle", 82, RED),
+                "4": ("FX3", "toggle", 83, RED),
                 "UP": ("FX4", "toggle", 84, RED),
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "press", 110, PURPLE),
@@ -82,9 +82,9 @@ PAGES = [
             },
             4: {           # Voice: the track's inserts 1-4 on / off (MIDI Learn each on the MPC: CC 16-19, 127 on / 0 off;
                            # they start lit = on, so the first press turns one off)
-                "1": ("Ins 1", "toggle", 16, CYAN, 1),
-                "2": ("Ins 2", "toggle", 17, CYAN, 1),
-                "3": ("Ins 3", "toggle", 18, CYAN, 1),
+                "2": ("Ins 1", "toggle", 16, CYAN, 1),
+                "3": ("Ins 2", "toggle", 17, CYAN, 1),
+                "4": ("Ins 3", "toggle", 18, CYAN, 1),
                 "UP": ("Ins 4", "toggle", 19, CYAN, 1),
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),

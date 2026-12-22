@@ -42,21 +42,21 @@ sys.modules["rotaryio"] = rotaryio
 script = []
 def tap(n): script.extend([("down", n), ("wait",), ("up", n), ("wait",)])
 def turn(k=1): script.extend([("turn", k), ("wait",)])
-# TRACKS page: A / 4 = previous / next track. Drums (PC 0): Kick (note on / off), Rec (MMC), TC (CC 91), the MPC's Undo then Redo
-tap("1"); tap("B"); tap("D"); tap("C"); tap("C")
-tap("4")                                   # next: Bass (PC 1)
+# TRACKS page: 1 / A = PC up / down. Drums (PC 0): Kick (note on / off), Rec (MMC), TC (CC 91), the MPC's Undo then Redo
+tap("2"); tap("B"); tap("D"); tap("C"); tap("C")
+tap("1")                                   # next: Bass (PC 1)
 tap("UP")                                  # Short 1 (CC 89)
-tap("4")                                   # next: Guitar (PC 2)
-tap("1"); tap("UP"); tap("C"); tap("D"); tap("DOWN")   # FX1 on (CC 81), FX4 on (CC 84), Undo, Redo, Clear (110 / 111 / 112)
-tap("4"); tap("4")                         # Keys (PC 3), Voice (PC 4)
-tap("1"); tap("1"); tap("UP")              # Insert 1 off (CC 16 = 0), on again (127), Insert 4 off (CC 19 = 0)
-tap("4"); tap("4")                         # Extra (PC 5), then round to Drums (PC 0)
+tap("1")                                   # next: Guitar (PC 2)
+tap("2"); tap("UP"); tap("C"); tap("D"); tap("DOWN")   # FX1 on (CC 81), FX4 on (CC 84), Undo, Redo, Clear (110 / 111 / 112)
+tap("1"); tap("1")                         # Keys (PC 3), Voice (PC 4)
+tap("2"); tap("2"); tap("UP")              # Insert 1 off (CC 16 = 0), on again (127), Insert 4 off (CC 19 = 0)
+tap("1"); tap("1")                         # Extra (PC 5), then round to Drums (PC 0)
 tap("A")                                   # previous: Extra (PC 5)
 turn(); tap("4")                           # MPC page: Tap Tempo (CC 117)
 turn(); tap("1")                           # LOOPER: Cycle (CC 106)
 turn(); tap("4")                           # RIG: Bank step (CC 20 = 0)
 turn(); tap("C")                           # FX + MPC: shortcut 3 (CC 91)
-tap("WHEEL"); tap("4")                     # the wheel's push: back to TRACKS (on Extra); next = Drums (PC 0)
+tap("WHEEL"); tap("1")                     # the wheel's push: back to TRACKS (on Extra); next = Drums (PC 0)
 class Done(BaseException): pass            # (code.py's loop catches Exception)
 def sleep(dt):
     clock[0] += 0.05
