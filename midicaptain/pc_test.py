@@ -42,7 +42,7 @@ sys.modules["rotaryio"] = rotaryio
 script = []
 def tap(n): script.extend([("down", n), ("wait",), ("up", n), ("wait",)])
 def turn(k=1): script.extend([("turn", k), ("wait",)])
-# SONGS page: A / 4 = previous / next song. Drums (PC 0): Kick (note on / off), Rec (MMC), TC (CC 91), Undo then Redo
+# SONGS page: A / 4 = previous / next song. Drums (PC 0): Kick (note on / off), Rec (MMC), TC (CC 91), the MPC's Undo then Redo
 tap("1"); tap("B"); tap("D"); tap("C"); tap("C")
 tap("4")                                   # next: Bass (PC 1)
 tap("UP")                                  # Short 1 (CC 89)
@@ -76,7 +76,7 @@ din = [b.hex(" ") for t, b in sent if t == "din"]
 want = ["90 25 7f", "90 25 00",                                              # Kick held, released (A01 = 37)
         "f0 7f 7f 06 06 f7",                                                   # Rec (MMC)
         "b0 5b 7f",                                                            # TC = shortcut 3
-        "b0 6e 7f", "b0 6f 7f",                                                # Undo, then Redo
+        "b0 5a 7f", "b0 5c 7f",                                                # the MPC's Undo, then Redo (shortcuts 2 / 4)
         "c0 01", "b0 59 7f",                                                   # Bass, Short 1
         "c0 02", "b0 51 7f", "b0 54 7f", "b0 6e 7f", "b0 6f 7f", "b0 70 7f",   # Guitar, FX1, FX4, Undo, Redo, Clear
         "c0 03", "c0 04",                                                      # Keys, Voice

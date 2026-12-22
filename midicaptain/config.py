@@ -41,9 +41,12 @@ PAGES = [
                                                                # in the colour of the song they go to)
         "nav": {"A": -1, "4": 1},   # A = the previous song, 4 = the next
         "bottom": {
-            "default": {   # every song not listed below: Rec (MMC) and the looper's Undo / Redo
+            # Undo on every song but Guitar = the MPC's own: the remote's shortcut 2 (record: UNDO) then shortcut 4
+            # (record: SHIFT + UNDO = Redo); one switch, cycling Undo (CC 90, purple) / Redo (CC 92, yellow).
+            # Guitar's Undo / Redo / Clear are the looper's (CC 110-112).
+            "default": {   # every song not listed below: Rec (MMC) and the MPC's Undo / Redo
                 "B": ("Rec", "mmc", 6, RED),
-                "C": ("Undo", "undo", 110, PURPLE, 111, YELLOW),   # cycles: Undo (CC 110, purple), then Redo (CC 111, yellow)
+                "C": ("Undo", "undo", 90, PURPLE, 92, YELLOW),
             },
             0: {           # Drums: pads A01-A04 on top (PAD_MAP), Rec, Undo, TC (shortcut 3), shortcut 1
                 "1": ("Kick", "note", pad("A01"), WHITE),
@@ -51,14 +54,14 @@ PAGES = [
                 "3": ("Hat", "note", pad("A03"), ORANGE),
                 "UP": ("Open Hat", "note", pad("A04"), PINK),
                 "B": ("Rec", "mmc", 6, RED),
-                "C": ("Undo", "undo", 110, PURPLE, 111, YELLOW),
+                "C": ("Undo", "undo", 90, PURPLE, 92, YELLOW),
                 "D": ("TC", "press", 91, CYAN),               # the remote's shortcut 3 (Timing Correct is recorded into it)
                 "DOWN": ("Short 1", "press", 89, CYAN),       # the remote's shortcut 1
             },
             1: {           # Bass
                 "UP": ("Short 1", "press", 89, CYAN),
                 "B": ("Rec", "mmc", 6, RED),
-                "C": ("Undo", "undo", 110, PURPLE, 111, YELLOW),
+                "C": ("Undo", "undo", 90, PURPLE, 92, YELLOW),
             },
             2: {           # Guitar: 0dd Rig's FX 1-4 on / off on top; Rec and the looper's Undo, Redo, Clear (one switch each)
                 "1": ("FX1", "toggle", 81, RED),
@@ -73,7 +76,7 @@ PAGES = [
             3: {           # Keys
                 "UP": ("Short 1", "press", 89, CYAN),
                 "B": ("Rec", "mmc", 6, RED),
-                "C": ("Undo", "undo", 110, PURPLE, 111, YELLOW),
+                "C": ("Undo", "undo", 90, PURPLE, 92, YELLOW),
             },
             4: {           # Voice: the track's inserts 1-4 on / off (MIDI Learn each on the MPC: CC 16-19, 127 on / 0 off;
                            # they start lit = on, so the first press turns one off)
@@ -82,7 +85,7 @@ PAGES = [
                 "3": ("Ins 3", "toggle", 18, CYAN, 1),
                 "UP": ("Ins 4", "toggle", 19, CYAN, 1),
                 "B": ("Rec", "mmc", 6, RED),
-                "C": ("Undo", "undo", 110, PURPLE, 111, YELLOW),
+                "C": ("Undo", "undo", 90, PURPLE, 92, YELLOW),
             },
         },
     }),
