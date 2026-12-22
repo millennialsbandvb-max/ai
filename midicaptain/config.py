@@ -37,8 +37,8 @@ PAGES = [
     ("TRACKS", {    # one page a track: A / 4 step through the tracks (PC 0-5, cycling; the Jamstik does Play / Start / Stop);
                    # the other 8 switches are the track's own
         "programs": [0, 1, 2, 3, 4, 5],
-        "names": ["DRUMS", "BASS", "GUITAR", "KEYS", "VOICE", "TRACK 6"],   # shown big on the screen
-        "labels": ["Drum", "Bass", "Gtr", "Keys", "Vox", "Trk6"],           # on the Prev / Next switches (4 letters fit)
+        "names": ["DRUMS", "BASS", "GUITAR", "KEYS", "VOICE", "EXTRA"],   # shown big on the screen
+        "labels": ["Drum", "Bass", "Gtr", "Keys", "Vox", "Xtra"],           # on the Prev / Next switches (4 letters fit)
         "colours": [PURPLE, CYAN, GREEN, AMBER, PINK, BLUE],   # each track's colour (the screen's background; Prev / Next light
                                                                # in the colour of the track they go to)
         "nav": {"A": -1, "4": 1},   # A = the previous track, 4 = the next
