@@ -218,11 +218,9 @@ def current_set(buttons):   # the track's switches in its current mode ("modes":
 def mode_count(buttons, n):
     return len(buttons.get("modes", {}).get(n, ())) or 1
 
-def step_page(buttons, d):   # PC up / down: every track's pages in turn (Guitar, Guitar 2, Keys ...), cycling
-    pages = [(n, m) for n in buttons["programs"] for m in range(mode_count(buttons, n))]
-    here = (program, mode.get(program, 0) % mode_count(buttons, program))
-    i = pages.index(here) if here in pages else 0
-    return pages[(i + d) % len(pages)]
+def step_page(buttons, d):   # PC up / down: the next / previous track, on its first page (a "swap" switch turns its pages)
+    progs = buttons["programs"]
+    return progs[((progs.index(program) if program in progs else 0) + d) % len(progs)], 0
 
 def cycle_view(s):   # an "undo" switch shows its next press: (Undo, colour) or, after an Undo, (Redo, its 6th item's colour)
     if s and s[1] == "undo" and undo_next_redo:
@@ -322,6 +320,10 @@ def pressed(name):
             program = n
             send_pc(program)
         mode[program] = m
+        show()
+    elif kind == "swap":   # this track's other page (Guitar / Guitar 2); no Program Change
+        buttons = config.PAGES[page][1]
+        mode[program] = (mode.get(program, 0) + 1) % mode_count(buttons, program)
         show()
     elif kind == "mmc":
         send_mmc(cc)

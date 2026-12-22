@@ -42,7 +42,7 @@ PAGES = [
         "colours": [PURPLE, CYAN, GREEN, AMBER, PINK, BLUE],   # each track's colour (the screen's background; Prev / Next light
                                                                # in the colour of the track they go to)
         "nav": {"A": -1, "1": 1},   # 1 (top row) = PC up, A (bottom row) = PC down
-        "modes": {2: [2, "guitar2"]},   # Guitar has 2 pages (PC^ / PCv step through them; the 2nd is darker)
+        "modes": {2: [2, "guitar2"]},   # Guitar has 2 pages (its Swap switch turns them; the 2nd is darker)
         "bottom": {
             # Undo on every track but Guitar = the MPC's own UNDO / REDO, pressed by the firmware on CC 115 / 116 (no
             # recorded shortcut needed: learn UNDO and SHIFT on the remote page); one switch, cycling Undo (purple) / Redo (yellow).
@@ -67,21 +67,21 @@ PAGES = [
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
             },
-            2: {           # Guitar: 0dd Rig's FX 1-4 on / off on top; Rec and the looper's Undo, Redo, Clear (one switch each)
-                "2": ("FX1", "toggle", 81, RED),
-                "3": ("FX2", "toggle", 82, RED),
-                "4": ("FX3", "toggle", 83, RED),
-                "UP": ("FX4", "toggle", 84, RED),
+            2: {           # Guitar: Swap (to Guitar 2), 0dd Rig's FX 1-3 on / off; Rec and the looper's Undo, Redo, Clear
+                "2": ("Swap", "swap", 0, WHITE),
+                "3": ("FX1", "toggle", 81, RED),
+                "4": ("FX2", "toggle", 82, RED),
+                "UP": ("FX3", "toggle", 83, RED),
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "press", 110, PURPLE),
                 "D": ("Redo", "press", 111, YELLOW),
                 "DOWN": ("Clear", "press", 112, WHITE),
             },
-            "guitar2": {   # Guitar 2 (PC^ from Guitar): 0dd Rig's Rig < / >, Tap (shortcut 4), Clear Track (shortcut 1)
-                           # above the looper's Clear; the same bottom row
-                "2": ("Rig <", "press", 25, BLUE),
-                "3": ("Rig >", "press", 24, BLUE),
-                "4": ("Tap", "press", 92, CYAN),
+            "guitar2": {   # Guitar 2: Swap (back to Guitar), 0dd Rig's Rig < / >, Clear Track (shortcut 1) above the
+                           # looper's Clear; the same bottom row
+                "2": ("Swap", "swap", 0, WHITE),
+                "3": ("Rig <", "press", 25, BLUE),
+                "4": ("Rig >", "press", 24, BLUE),
                 "UP": ("Clr Trk", "press", 89, CYAN),
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "press", 110, PURPLE),
