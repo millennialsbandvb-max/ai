@@ -190,13 +190,12 @@ def spec(p, name):
         nav = buttons.get("navs", {}).get(program, buttons.get("nav"))   # ("navs": a track's own PC up / down switches)
         if nav:   # two switches step through the tracks (the rest are the track's own); the others are never track pickers
             if name in nav:
-                progs = buttons["programs"]
-                i = (progs.index(program) if program in progs else 0) + nav[name]
-                n = progs[i % len(progs)]
+                n, m = step_page(buttons, nav[name])
                 labels = buttons.get("labels", ())
-                k = progs.index(n)
+                k = buttons["programs"].index(n)
                 word = "PC^" if nav[name] > 0 else "PCv"   # (nav +1 = PC up, -1 = PC down)
-                return ("%s %s" % (word, labels[k] if k < len(labels) else n), "song", nav[name], song_colour(n))
+                label = (labels[k] if k < len(labels) else "%d" % n) + (str(m + 1) if m else "")   # (a 2nd page: "Gtr2")
+                return ("%s %s" % (word, label), "song", nav[name], song_colour(n))
             return cycle_view(mine.get(name))
         if name in TOP and name in mine:   # (a track's own use of a top switch, e.g. Drums' 4 and UP; the other tracks reach those)
             return cycle_view(mine[name])
@@ -218,6 +217,12 @@ def current_set(buttons):   # the track's switches in its current mode ("modes":
 
 def mode_count(buttons, n):
     return len(buttons.get("modes", {}).get(n, ())) or 1
+
+def step_page(buttons, d):   # PC up / down: every track's pages in turn (Guitar, Guitar 2, Keys ...), cycling
+    pages = [(n, m) for n in buttons["programs"] for m in range(mode_count(buttons, n))]
+    here = (program, mode.get(program, 0) % mode_count(buttons, program))
+    i = pages.index(here) if here in pages else 0
+    return pages[(i + d) % len(pages)]
 
 def cycle_view(s):   # an "undo" switch shows its next press: (Undo, colour) or, after an Undo, (Redo, its 6th item's colour)
     if s and s[1] == "undo" and undo_next_redo:
@@ -310,12 +315,13 @@ def pressed(name):
         send_cc(cc, 127)   # (cycle_view gave Redo's CC after an Undo)
         undo_next_redo = not undo_next_redo
         show()
-    elif kind == "song":   # step to the next / previous track (cycling): its Program Change, its first mode
+    elif kind == "song":   # step to the next / previous page (cycling; a track's 2nd page comes after its 1st)
         buttons = config.PAGES[page][1]
-        progs = buttons["programs"]
-        program = progs[((progs.index(program) if program in progs else 0) + cc) % len(progs)]
-        mode[program] = 0
-        send_pc(program)
+        n, m = step_page(buttons, cc)
+        if n != program:   # (another track: its Program Change; within a track only the page changes)
+            program = n
+            send_pc(program)
+        mode[program] = m
         show()
     elif kind == "mmc":
         send_mmc(cc)
