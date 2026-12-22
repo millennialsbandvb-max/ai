@@ -42,7 +42,6 @@ PAGES = [
         "colours": [PURPLE, CYAN, GREEN, AMBER, PINK, BLUE],   # each track's colour (the screen's background; Prev / Next light
                                                                # in the colour of the track they go to)
         "nav": {"A": -1, "1": 1},   # 1 (top row) = PC up, A (bottom row) = PC down
-        "navs": {0: {"A": -1, "4": 1}},   # Drums: PC up on 4 (Kick, Snare, Hat stay on 1, 2, 3)
         "bottom": {
             # Undo on every track but Guitar = the MPC's own UNDO / REDO, pressed by the firmware on CC 115 / 116 (no
             # recorded shortcut needed: learn UNDO and SHIFT on the remote page); one switch, cycling Undo (purple) / Redo (yellow).
@@ -51,15 +50,16 @@ PAGES = [
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
             },
-            0: {           # Drums: pads A01-A04 on top (1, 2, 3, UP; PC up on 4) (PAD_MAP), Rec, Undo, TC (shortcut 3), shortcut 1
-                "1": ("Kick", "note", pad("A01"), WHITE),
-                "2": ("Snr", "note", pad("A02"), YELLOW),
-                "3": ("Hat", "note", pad("A03"), ORANGE),
+            0: {           # Drums: Kick, Snare, Hat on the bottom row (C, D, DOWN), Open Hat on UP (pads A01-A04, PAD_MAP);
+                           # Undo, TC (shortcut 3), shortcut 1 on top (2, 3, 4); Rec on B
+                "2": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
+                "3": ("TC", "press", 91, CYAN),               # the remote's shortcut 3 (Timing Correct is recorded into it)
+                "4": ("Short 1", "press", 89, CYAN),          # the remote's shortcut 1
                 "UP": ("Open Hat", "note", pad("A04"), PINK),
                 "B": ("Rec", "mmc", 6, RED),
-                "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
-                "D": ("TC", "press", 91, CYAN),               # the remote's shortcut 3 (Timing Correct is recorded into it)
-                "DOWN": ("Short 1", "press", 89, CYAN),       # the remote's shortcut 1
+                "C": ("Kick", "note", pad("A01"), WHITE),
+                "D": ("Snr", "note", pad("A02"), YELLOW),
+                "DOWN": ("Hat", "note", pad("A03"), ORANGE),
             },
             1: {           # Bass
                 "UP": ("Short 1", "press", 89, CYAN),

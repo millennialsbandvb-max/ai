@@ -43,8 +43,8 @@ script = []
 def tap(n): script.extend([("down", n), ("wait",), ("up", n), ("wait",)])
 def turn(k=1): script.extend([("turn", k), ("wait",)])
 # TRACKS page: 1 / A = PC up / down. Drums (PC 0): Kick (note on / off), Rec (MMC), TC (CC 91), the MPC's Undo then Redo
-tap("1"); tap("B"); tap("D"); tap("C"); tap("C")
-tap("4")                                   # next: Bass (PC 1) (Drums: PC up on 4)
+tap("C"); tap("B"); tap("3"); tap("2"); tap("2")
+tap("1")                                   # next: Bass (PC 1)
 tap("UP")                                  # Short 1 (CC 89)
 tap("1")                                   # next: Guitar (PC 2)
 tap("2"); tap("UP"); tap("C"); tap("D"); tap("DOWN")   # FX1 on (CC 81), FX4 on (CC 84), Undo, Redo, Clear (110 / 111 / 112)
