@@ -42,6 +42,7 @@ PAGES = [
         "colours": [PURPLE, CYAN, GREEN, AMBER, PINK, BLUE],   # each track's colour (the screen's background; Prev / Next light
                                                                # in the colour of the track they go to)
         "nav": {"A": -1, "1": 1},   # 1 (top row) = PC up, A (bottom row) = PC down
+        "navs": {0: {"A": -1, "4": 1}},   # Drums: PC up on 4 (Kick, Snare, Hat stay on 1, 2, 3)
         "bottom": {
             # Undo on every track but Guitar = the MPC's own UNDO / REDO, pressed by the firmware on CC 115 / 116 (no
             # recorded shortcut needed: learn UNDO and SHIFT on the remote page); one switch, cycling Undo (purple) / Redo (yellow).
@@ -50,10 +51,10 @@ PAGES = [
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
             },
-            0: {           # Drums: pads A01-A04 on top (2, 3, 4, UP) (PAD_MAP), Rec, Undo, TC (shortcut 3), shortcut 1
-                "2": ("Kick", "note", pad("A01"), WHITE),
-                "3": ("Snr", "note", pad("A02"), YELLOW),
-                "4": ("Hat", "note", pad("A03"), ORANGE),
+            0: {           # Drums: pads A01-A04 on top (1, 2, 3, UP; PC up on 4) (PAD_MAP), Rec, Undo, TC (shortcut 3), shortcut 1
+                "1": ("Kick", "note", pad("A01"), WHITE),
+                "2": ("Snr", "note", pad("A02"), YELLOW),
+                "3": ("Hat", "note", pad("A03"), ORANGE),
                 "UP": ("Open Hat", "note", pad("A04"), PINK),
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),

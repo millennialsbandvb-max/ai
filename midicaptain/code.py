@@ -187,7 +187,7 @@ def spec(p, name):
     buttons = config.PAGES[p][1]
     if is_songs(p):
         mine = current_set(buttons)
-        nav = buttons.get("nav")
+        nav = buttons.get("navs", {}).get(program, buttons.get("nav"))   # ("navs": a track's own PC up / down switches)
         if nav:   # two switches step through the tracks (the rest are the track's own); the others are never track pickers
             if name in nav:
                 progs = buttons["programs"]
