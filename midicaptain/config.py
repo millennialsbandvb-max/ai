@@ -90,6 +90,14 @@ PAGES = [
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
             },
+            5: {           # Extra: the remote's 4 recorded shortcuts (CC 89-92; 3 = Timing Correct)
+                "2": ("Short 1", "press", 89, CYAN),
+                "3": ("Short 2", "press", 90, CYAN),
+                "4": ("TC", "press", 91, CYAN),
+                "UP": ("Short 4", "press", 92, CYAN),
+                "B": ("Rec", "mmc", 6, RED),
+                "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
+            },
         },
     }),
     ("MPC", {      # the MPC itself: transport by MMC (Preferences > MIDI/Sync: this input on, Receive MMC ticked);
