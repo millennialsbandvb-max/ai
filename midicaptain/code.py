@@ -187,6 +187,17 @@ def spec(p, name):
     buttons = config.PAGES[p][1]
     if is_songs(p):
         mine = current_set(buttons)
+        nav = buttons.get("nav")
+        if nav:   # two switches step through the songs (the rest are the song's own); the others are never song pickers
+            if name in nav:
+                progs = buttons["programs"]
+                i = (progs.index(program) if program in progs else 0) + nav[name]
+                n = progs[i % len(progs)]
+                labels = buttons.get("labels", ())
+                k = progs.index(n)
+                word = "Next" if nav[name] > 0 else "Prev"
+                return ("%s %s" % (word, labels[k] if k < len(labels) else n), "song", nav[name], song_colour(n))
+            return cycle_view(mine.get(name))
         if name in TOP and name in mine:   # (a song's own use of a top switch, e.g. Drums' 4 and UP; the other songs reach those)
             return cycle_view(mine[name])
         if name in TOP:
@@ -298,6 +309,13 @@ def pressed(name):
     if kind == "undo":
         send_cc(cc, 127)   # (cycle_view gave Redo's CC after an Undo)
         undo_next_redo = not undo_next_redo
+        show()
+    elif kind == "song":   # step to the next / previous song (cycling): its Program Change, its first mode
+        buttons = config.PAGES[page][1]
+        progs = buttons["programs"]
+        program = progs[((progs.index(program) if program in progs else 0) + cc) % len(progs)]
+        mode[program] = 0
+        send_pc(program)
         show()
     elif kind == "mmc":
         send_mmc(cc)

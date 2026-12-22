@@ -32,64 +32,57 @@ PINK = 0xFF2080
 YELLOW, ORANGE, BROWN, DARK_BLUE = 0xFFC000, 0xFF5000, 0x702008, 0x0000A0   # (as the LEDs show them)
 
 PAGES = [
-    ("SONGS", {    # top row 1 2 3 4 UP: Program Change 0-4 (the chosen one lit); the bottom row A B C D DOWN follows it
-        "programs": [0, 1, 2, 3, 4],
-        "names": ["DRUMS", "BASS", "GUITAR", "KEYS", "VOICE"],   # shown big on the screen
-        "labels": ["Drum", "Bass", "Gtr", "Keys", "Vox"],        # over the switches (4 letters fit)
-        "colours": [PURPLE, CYAN, GREEN, AMBER, PINK],   # each song's colour (its switch's light, the screen's background)
-        # Two modes a song: tap the song you're on to flip (its title shows "2"); picking a song starts it in its first.
-        # Drums: the songs' layout first, then (tap Drum) its own: pads, shortcuts, TC.
-        "modes": {0: ["default", 0], 1: ["default", "short1"], 2: ["default", "gtr2"], 3: ["default", "short1"], 4: ["default", "vox2"]},   # Guitar: its rig page; Voice: inserts
+    ("SONGS", {    # one page a song: A / 4 step through the songs (PC 0-5, cycling; the Jamstik does Play / Start / Stop);
+                   # the other 8 switches are the song's own
+        "programs": [0, 1, 2, 3, 4, 5],
+        "names": ["DRUMS", "BASS", "GUITAR", "KEYS", "VOICE", "SONG 6"],   # shown big on the screen
+        "labels": ["Drum", "Bass", "Gtr", "Keys", "Vox", "Six"],           # on the Prev / Next switches (4 letters fit)
+        "colours": [PURPLE, CYAN, GREEN, AMBER, PINK, BLUE],   # each song's colour (the screen's background; Prev / Next light
+                                                               # in the colour of the song they go to)
+        "nav": {"A": -1, "4": 1},   # A = the previous song, 4 = the next
         "bottom": {
-            "default": {   # every program but those listed below: the MPC's transport (MMC) and the looper's Undo / Redo
-                "A": ("Rec", "mmc", 6, RED),
-                "B": ("Play", "mmc", 3, GREEN),
-                "C": ("Start", "mmc_start", 0, WHITE),
-                "D": ("Stop", "mmc", 1, DARK_BLUE),
-                "DOWN": ("Undo", "undo", 110, PURPLE, 111, YELLOW),   # cycles: Undo (CC 110, purple), then Redo (CC 111, yellow)
+            "default": {   # every song not listed below: Rec (MMC) and the looper's Undo / Redo
+                "B": ("Rec", "mmc", 6, RED),
+                "C": ("Undo", "undo", 110, PURPLE, 111, YELLOW),   # cycles: Undo (CC 110, purple), then Redo (CC 111, yellow)
             },
-            "short1": {    # Bass's and Keys' mode 2: the songs' layout with the remote's shortcut 1 on top UP (where Vox is;
-                           # Voice is reached from Guitar)
+            0: {           # Drums: pads A01-A04 on top (PAD_MAP), Rec, Undo, TC (shortcut 3), shortcut 1
+                "1": ("Kick", "note", pad("A01"), WHITE),
+                "2": ("Snr", "note", pad("A02"), YELLOW),
+                "3": ("Hat", "note", pad("A03"), ORANGE),
+                "UP": ("Open Hat", "note", pad("A04"), PINK),
+                "B": ("Rec", "mmc", 6, RED),
+                "C": ("Undo", "undo", 110, PURPLE, 111, YELLOW),
+                "D": ("TC", "press", 91, CYAN),               # the remote's shortcut 3 (Timing Correct is recorded into it)
+                "DOWN": ("Short 1", "press", 89, CYAN),       # the remote's shortcut 1
+            },
+            1: {           # Bass
                 "UP": ("Short 1", "press", 89, CYAN),
-                "A": ("Rec", "mmc", 6, RED),
-                "B": ("Play", "mmc", 3, GREEN),
-                "C": ("Start", "mmc_start", 0, WHITE),
-                "D": ("Stop", "mmc", 1, DARK_BLUE),
-                "DOWN": ("Undo", "undo", 110, PURPLE, 111, YELLOW),
+                "B": ("Rec", "mmc", 6, RED),
+                "C": ("Undo", "undo", 110, PURPLE, 111, YELLOW),
             },
-            "gtr2": {      # Guitar's mode 2: 0dd Rig's rig and FX 1 / 2 on top (Gtr stays, to flip back), transport + Clear below
-                "1": ("Rig <", "press", 25, BLUE),
-                "2": ("Rig >", "press", 24, BLUE),
-                "4": ("FX1", "toggle", 81, RED),
-                "UP": ("FX2", "toggle", 82, RED),
-                "A": ("Rec", "mmc", 6, RED),
-                "B": ("Play", "mmc", 3, GREEN),
-                "C": ("Start", "mmc_start", 0, WHITE),
-                "D": ("Stop", "mmc", 1, DARK_BLUE),
-                "DOWN": ("Clear", "press", 112, PURPLE),   # the looper's Clear
+            2: {           # Guitar: 0dd Rig's FX 1-4 on / off on top; Rec and the looper's Undo, Redo, Clear (one switch each)
+                "1": ("FX1", "toggle", 81, RED),
+                "2": ("FX2", "toggle", 82, RED),
+                "3": ("FX3", "toggle", 83, RED),
+                "UP": ("FX4", "toggle", 84, RED),
+                "B": ("Rec", "mmc", 6, RED),
+                "C": ("Undo", "press", 110, PURPLE),
+                "D": ("Redo", "press", 111, YELLOW),
+                "DOWN": ("Clear", "press", 112, WHITE),
             },
-            "vox2": {      # Voice's mode 2: the track's inserts 1-4 on / off (MIDI Learn each on the MPC: CC 16-19, 127 on / 0 off;
-                           # they start lit = on, so the first press turns one off); Vox stays, to flip back
+            3: {           # Keys
+                "UP": ("Short 1", "press", 89, CYAN),
+                "B": ("Rec", "mmc", 6, RED),
+                "C": ("Undo", "undo", 110, PURPLE, 111, YELLOW),
+            },
+            4: {           # Voice: the track's inserts 1-4 on / off (MIDI Learn each on the MPC: CC 16-19, 127 on / 0 off;
+                           # they start lit = on, so the first press turns one off)
                 "1": ("Ins 1", "toggle", 16, CYAN, 1),
                 "2": ("Ins 2", "toggle", 17, CYAN, 1),
                 "3": ("Ins 3", "toggle", 18, CYAN, 1),
-                "4": ("Ins 4", "toggle", 19, CYAN, 1),
-                "A": ("Rec", "mmc", 6, RED),
-                "B": ("Play", "mmc", 3, GREEN),
-                "C": ("Start", "mmc_start", 0, WHITE),
-                "D": ("Stop", "mmc", 1, DARK_BLUE),
-                "DOWN": ("Undo", "undo", 110, PURPLE, 111, YELLOW),
-            },
-            0: {           # PC 0 (Drums): record, play from the start, drum pads A01 / A02 / A03 / A04, Timing Correct (a top switch can be listed too)
-                "A": ("Rec", "mmc", 6, RED),
-                "B": ("Start", "mmc_start", 0, GREEN),
-                "C": ("Kick", "note", pad("A01"), WHITE),
-                "D": ("Snr", "note", pad("A02"), YELLOW),
-                "DOWN": ("Hat", "note", pad("A03"), ORANGE),
-                "2": ("Short 1", "press", 89, CYAN),          # top 2 / 3 on Drums: the remote's shortcuts 1 and 2
-                "3": ("Short 2", "press", 90, CYAN),
-                "4": ("TC", "press", 91, CYAN),               # top 4 on Drums: the remote's shortcut 3 (Timing Correct is recorded into it)
-                "UP": ("Open Hat", "note", pad("A04"), PINK),  # top UP on Drums: open hi-hat
+                "UP": ("Ins 4", "toggle", 19, CYAN, 1),
+                "B": ("Rec", "mmc", 6, RED),
+                "C": ("Undo", "undo", 110, PURPLE, 111, YELLOW),
             },
         },
     }),
