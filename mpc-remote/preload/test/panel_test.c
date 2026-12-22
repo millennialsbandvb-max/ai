@@ -38,11 +38,12 @@ int main(void) {
     const int rd = open(path, O_RDONLY | O_NONBLOCK);
     static const unsigned char sc[] = {0xb0, 89, 127, 0xb0, 89, 127, 0xb0, 89, 127,   /* 3 presses of 127 */
                                        0xb0, 90, 100, 0xb0, 90, 100, 0xb0, 90, 0, 0xb0, 90, 100,   /* 2 presses */
-                                       0xb5, 92, 127, 0xb5, 92, 0};   /* 1 press, any channel */
+                                       0xb5, 92, 127, 0xb5, 92, 0,   /* 1 press, any channel */
+                                       0xb0, 115, 127, 0xb0, 116, 127, 0xb0, 117, 127, 0xb0, 117, 127};   /* undo, redo, tap x2 */
     fake_feed(sc, sizeof sc); snd_rawmidi_read(usb, buf, sizeof buf);
     char got[32] = {0}; const ssize_t r = read(rd, got, sizeof got - 1);
-    const int ok = r > 0 && !strcmp(got, "111224");
-    printf("%s  shortcuts asked for: \"%s\" (want \"111224\")\n", ok ? "PASS" : "FAIL", r > 0 ? got : ""); if (!ok) fails++;
+    const int ok = r > 0 && !strcmp(got, "111224urtt");
+    printf("%s  shortcuts asked for: \"%s\" (want \"111224urtt\")\n", ok ? "PASS" : "FAIL", r > 0 ? got : ""); if (!ok) fails++;
     unlink(path); rmdir(fifo);
     printf("%s\n", fails ? "FAILED" : "PASSED"); return fails != 0;
 }

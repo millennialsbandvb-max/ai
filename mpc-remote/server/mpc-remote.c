@@ -554,7 +554,7 @@ static void cal_tap(int x, int y) {   /* a finished tap on the real screen durin
 #define NO_BUTTONS CONF_DIR "/no-buttons"
 #define LAUNCHES CONF_DIR "/launches"
 static const char *const BTN_NAMES[] = {"menu", "main", "mix", "mute", "rec", "overdub", "stop", "play", "playstart",
-                                       "shift", "undo", "wheelup", "wheeldown"};
+                                       "shift", "undo", "wheelup", "wheeldown", "tap"};   /* (new ones at the end) */
 /* the data wheel: one click of the big knob is one message (no release); learned from a turn, sent once a press */
 static int btn_is_wheel(int i) { return !strncmp(BTN_NAMES[i], "wheel", 5); }
 #define NBTN (int)(sizeof BTN_NAMES / sizeof *BTN_NAMES)
@@ -875,10 +875,31 @@ static void sc_fifo_open(void) {   /* where extmidi.c (in MPC) says which shortc
     sc_fifo_w = open(SC_FIFO, O_WRONLY | O_NONBLOCK | O_CLOEXEC);   /* (kept open: no hang-ups between writers) */
 }
 
+/* a learned MPC button pressed and let go (a combination: held in order, let go in reverse), for the MIDI CCs that
+ * ask for one (extmidi.c: CC 115 Undo, 116 Redo = SHIFT + UNDO, 117 Tap Tempo) */
+static void btn_tap(const char *combo) {
+    char parts[4][16];
+    int n = 0;
+    for (const char *p = combo; *p && n < 4;) {
+        const char *e = strchr(p, '+');
+        const size_t len = e ? (size_t)(e - p) : strlen(p);
+        snprintf(parts[n++], sizeof parts[0], "%.*s", (int)(len < 15 ? len : 15), p);
+        p += len + (e ? 1 : 0);
+    }
+    LOG("buttons: %s (from a MIDI CC)", combo);
+    for (int i = 0; i < n; i++) { btn_press(parts[i], 1); usleep(8000); }
+    for (int i = n - 1; i >= 0; i--) { btn_press(parts[i], 0); if (i) usleep(8000); }
+}
+
 static void sc_fifo_read(void) {
     char b[64];
     const ssize_t r = read(sc_fifo, b, sizeof b);
-    for (ssize_t i = 0; i < r; i++) if (b[i] >= '1' && b[i] < '1' + NSC) sc_play(b[i] - '1');
+    for (ssize_t i = 0; i < r; i++) {
+        if (b[i] >= '1' && b[i] < '1' + NSC) sc_play(b[i] - '1');
+        else if (b[i] == 'u') btn_tap("undo");
+        else if (b[i] == 'r') btn_tap("shift+undo");
+        else if (b[i] == 't') btn_tap("tap");
+    }
 }
 
 static void seq_read(void) {   /* the controller's messages, while learning */
@@ -2250,6 +2271,7 @@ static void handle_command(Client *c, char *s) {   /* a text message from the pa
     else if (sscanf(s, "sc clear %d", &x) == 1) { if (x >= 1 && x <= NSC && screc.idx < 0) { sc[x - 1].n = 0; sc_save(x - 1); } sc_status(); }
     else if (!strcmp(s, "sc status")) sc_status();
 #ifdef MPC_REMOTE_FAKE
+    else if (!strncmp(s, "fakebtn ", 8)) { if (sc_fifo_w >= 0 && write(sc_fifo_w, s + 8, 1) != 1) LOG("fifo write failed"); }
     else if (sscanf(s, "fakesc %d", &x) == 1) { char b = (char)('0' + x); if (sc_fifo_w >= 0 && write(sc_fifo_w, &b, 1) != 1) LOG("fifo write failed"); }
     else if (sscanf(s, "faketouch %d %d", &x, &y) == 2) sc_add(1, EV_ABS, x, y);   /* test hook: a raw touch event while recording */
 #endif

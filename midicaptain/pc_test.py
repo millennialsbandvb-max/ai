@@ -46,7 +46,7 @@ def turn(k=1): script.extend([("turn", k), ("wait",)])
 tap("A"); tap("B"); tap("C"); tap("4")
 tap("2")                                   # Bass (PC 1): the bottom row changes
 tap("DOWN"); tap("DOWN"); tap("A")         # Undo (CC 110), then Redo (CC 111), then Rec (MMC)
-turn(); tap("4")                           # MPC page: Mute 5 toggle (CC 101)
+turn(); tap("4")                           # MPC page: Tap Tempo (CC 117)
 turn(); tap("1")                           # LOOPER: Cycle (CC 106)
 turn(); tap("4")                           # RIG: Bank step (CC 20 = 0)
 turn(); tap("C")                           # FX + MPC: shortcut 3 (CC 91)
@@ -72,8 +72,8 @@ want = ["f0 7f 7f 06 06 f7",                                                   #
         "90 25 7f", "90 25 00",                                                     # Kick held, released (A01 = 37)
         "b0 5b 7f",                                                                 # TC = shortcut 3
         "c0 01",                                                                    # Bass
-        "b0 6e 7f", "b0 6f 7f", "f0 7f 7f 06 06 f7",                                # Undo, Redo, Rec
-        "b0 1f 7f", "b0 6a 7f", "b0 14 00", "b0 5b 7f",                             # Mute 5, Cycle, Bank 0, Short 3
+        "b0 73 7f", "b0 74 7f", "f0 7f 7f 06 06 f7",                                # MPC Undo, Redo, Rec
+        "b0 75 7f", "b0 6a 7f", "b0 14 00", "b0 5b 7f",                             # Tap, Cycle, Bank 0, Short 3
         "c0 00"]                                                                    # back on SONGS: Drums
 print("usb:", usb)
 if usb != want: print("want:", want)

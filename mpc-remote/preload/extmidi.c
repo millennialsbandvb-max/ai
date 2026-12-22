@@ -4,7 +4,7 @@
  * (tools/picklist.h) and take the messages on their MIDI Ch. Only Control Change is kept (not Program Change: MPC OS
  * switches tracks with it, and the user wants only that, Dec 2026), never the MPC's own panel (its private port). MPC still gets everything as before: this only looks.
  * CC 89-92 (any channel, going to 64 or more) also ask mpc-remote to do its recorded shortcut 1-4 (MPC's Tuner, say),
- * through its FIFO /tmp/mpc-shortcut.
+ * through its FIFO /tmp/mpc-shortcut; CC 115-117 press the MPC's UNDO, REDO (SHIFT + UNDO) and TAP TEMPO the same way.
  * The panel's own messages (buttons: notes / CCs; no pressure) go to a second ring, mpc_panel_midi_read, so MPC
  * Looper can follow MPC's transport buttons (REC, OVERDUB, PLAY, PLAY START, STOP; the codes the remote learned in
  * /data/mpc-remote/buttons.conf). Only a copy: MPC gets them as before. */
@@ -41,8 +41,23 @@ static void shortcut(unsigned char d1, unsigned char d2) {
     high[k] = (unsigned char)(on && d2 != 127);
 }
 
+/* CC 115 / 116 / 117 = the MPC's own UNDO / REDO (SHIFT + UNDO) / TAP TEMPO buttons, pressed by mpc-remote with the
+ * codes its Learn buttons dialog learned (the same FIFO, letters u / r / t); a press as for the shortcuts */
+static void mpc_button(unsigned char d1, unsigned char d2) {
+    static unsigned char high[3];
+    const int k = d1 - 115;
+    if (k < 0 || k > 2) return;
+    const int on = d2 >= 64;
+    if ((on && !high[k]) || d2 == 127) {
+        const char *path = getenv("MPC_SHORTCUT_FIFO");   /* (tests) */
+        const int fd = open(path ? path : "/tmp/mpc-shortcut", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd >= 0) { const char c = "urt"[k]; if (write(fd, &c, 1) < 0) {} close(fd); }
+    }
+    high[k] = (unsigned char)(on && d2 != 127);
+}
+
 static void put(unsigned char st, unsigned char d1, unsigned char d2) {
-    if ((st & 0xf0) == 0xb0) shortcut(d1, d2);
+    if ((st & 0xf0) == 0xb0) { shortcut(d1, d2); mpc_button(d1, d2); }
     const unsigned at = __atomic_load_n(&head, __ATOMIC_ACQUIRE);
     ring[at % RING][0] = st; ring[at % RING][1] = d1; ring[at % RING][2] = d2;
     __atomic_store_n(&head, at + 1, __ATOMIC_RELEASE);   /* (MPC reads its inputs from one thread at a time) */

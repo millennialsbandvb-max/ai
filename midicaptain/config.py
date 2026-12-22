@@ -9,6 +9,8 @@
 #   "pc"     Program Change: the number is the program (0-127)
 #   "note"   a MIDI note while held (velocity 127, or a 5th item), on NOTE_CHANNEL: e.g. a drum program's pad
 #   "undo"   cycles: its CC (Undo), then the 5th item's CC (Redo, shown in the 6th item's colour); other switches reset it
+# MPC buttons by CC (the firmware presses them, with the codes learned on the remote page's Learn buttons):
+#   CC 115 Undo, 116 Redo (SHIFT + UNDO), 117 Tap Tempo; CC 89-92 = the remote's recorded shortcuts 1-4
 #   None     nothing on that switch
 
 # Drum pads: the MPC drum program's pad note map. "classic" = a new drum program's default (A01 37, A02 36, A03 42,
@@ -40,7 +42,8 @@ PAGES = [
                 "B": ("Play", "mmc", 3, GREEN),
                 "C": ("Start", "mmc_start", 0, WHITE),
                 "D": ("Stop", "mmc", 1, DARK_BLUE),
-                "DOWN": ("Undo", "undo", 110, PURPLE, 111, YELLOW),   # cycles: Undo (CC 110, purple), then Redo (CC 111, yellow)
+                "DOWN": ("Undo", "undo", 115, PURPLE, 116, YELLOW),   # cycles: the MPC's Undo (CC 115), then its Redo (CC 116)
+                # (the looper's own Undo / Redo instead: 110, 111)
             },
             0: {           # PC 0 (Drums): record, play from the start, drum pads A01 / A02 / A03 / A04, Timing Correct (a top switch can be listed too)
                 "A": ("Rec", "mmc", 6, RED),
@@ -53,16 +56,17 @@ PAGES = [
             },
         },
     }),
-    ("MPC", {      # the MPC itself (Preferences > MIDI/Sync: this input on, Receive MMC ticked); mutes by MIDI Learn on CC 27-31
-                   # (free: none of our plugins use them; 102-105 were Chr0ma Console's module switches)
+    ("MPC", {      # the MPC itself: transport by MMC (Preferences > MIDI/Sync: this input on, Receive MMC ticked);
+                   # Undo / Redo / Tap Tempo by CC 115 / 116 / 117 = the MPC's own buttons, pressed by the firmware
+                   # (learn UNDO, SHIFT and TAP TEMPO once on the remote page: Learn buttons)
         "1": ("Play", "mmc", 3, GREEN),
         "2": ("Stop", "mmc", 1, WHITE),
         "3": ("Rec", "mmc", 6, RED),
-        "4": ("Mute 5", "toggle", 31, AMBER),
-        "A": ("Mute 1", "toggle", 27, AMBER),
-        "B": ("Mute 2", "toggle", 28, AMBER),
-        "C": ("Mute 3", "toggle", 29, AMBER),
-        "D": ("Mute 4", "toggle", 30, AMBER),
+        "4": ("Tap", "press", 117, CYAN),
+        "A": ("Undo", "press", 115, PURPLE),
+        "B": ("Redo", "press", 116, YELLOW),
+        "C": ("Start", "mmc_start", 0, GREEN),
+        "D": ("Mute 1", "toggle", 27, AMBER),     # (MIDI Learn it to a track's mute, or ignore it)
     }),
     ("LOOPER", {   # MPC Looper (CC 106-113)
         "1": ("Cycle", "press", 106, CYAN),
