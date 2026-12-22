@@ -125,7 +125,7 @@ try:
     bus = FourWire(spi, command=P(12), chip_select=P(13), reset=None)
     display = ST7789(bus, width=240, height=240, rowstart=80, rotation=180)
     group = displayio.Group()
-    bg_palette = displayio.Palette(1)   # the background: a song's colour on a songs page, else black
+    bg_palette = displayio.Palette(1)   # the background: a track's colour on a tracks page, else black
     bg_palette[0] = 0x000000
     bg = displayio.Group(scale=10)      # (a 24 x 24 bitmap at 10x: the whole 240 x 240 screen, 72 bytes)
     bg.append(displayio.TileGrid(displayio.Bitmap(24, 24, 1), pixel_shader=bg_palette))
@@ -157,22 +157,22 @@ state = {}   # (page, switch) -> toggle 0/1, or a step's value
 flash = {}   # switch -> time its press flash ends
 held = {}    # switch -> time it went down (for tap / hold switches)
 playing = {} # switch -> the note it's sounding (so its Note Off is right even if the page changed meanwhile)
-program = getattr(config, "START_PROGRAM", 0)   # the song page's chosen Program Change (its top row)
+program = getattr(config, "START_PROGRAM", 0)   # the track page's chosen Program Change (its top row)
 CYAN_PC = 0x00FFFF
-BG_LEVEL = getattr(config, "BG_LEVEL", 0.6)   # a song's background: its colour at this brightness (white text reads on it)
-ALT_BG_LEVEL = getattr(config, "ALT_BG_LEVEL", 0.35)   # a song's second page: the same colour, darker
+BG_LEVEL = getattr(config, "BG_LEVEL", 0.6)   # a track's background: its colour at this brightness (white text reads on it)
+ALT_BG_LEVEL = getattr(config, "ALT_BG_LEVEL", 0.35)   # a track's second page: the same colour, darker
 ALT_PALE = getattr(config, "ALT_PALE", 0.4)            # ... and every switch's light mixed this much toward white
 
-def second_page():   # a songs page showing a song's second mode (DRUMS 2 ...)
+def second_page():   # a tracks page showing a track's second mode (DRUMS 2 ...)
     return is_songs(page) and mode.get(program, 0) > 0
 
 def pale(colour, k):   # colour mixed k of the way toward white
     r, g, b = (colour >> 16) & 255, (colour >> 8) & 255, colour & 255
     return (int(r + (255 - r) * k) << 16) | (int(g + (255 - g) * k) << 8) | int(b + (255 - b) * k)
 undo_next_redo = False   # an "undo" switch cycles: Undo, then Redo, then Undo...
-mode = {}                # program -> its mode (0 = the first); tapping the song you're on flips it
+mode = {}                # program -> its mode (0 = the first); tapping the track you're on flips it
 
-def skey(name):   # a switch's toggle / step state: per page, and on a songs page per song and mode too
+def skey(name):   # a switch's toggle / step state: per page, and on a tracks page per track and mode too
     if is_songs(page):
         return (page, name, program, mode.get(program, 0))
     return (page, name)
@@ -188,7 +188,7 @@ def spec(p, name):
     if is_songs(p):
         mine = current_set(buttons)
         nav = buttons.get("nav")
-        if nav:   # two switches step through the songs (the rest are the song's own); the others are never song pickers
+        if nav:   # two switches step through the tracks (the rest are the track's own); the others are never track pickers
             if name in nav:
                 progs = buttons["programs"]
                 i = (progs.index(program) if program in progs else 0) + nav[name]
@@ -198,7 +198,7 @@ def spec(p, name):
                 word = "Next" if nav[name] > 0 else "Prev"
                 return ("%s %s" % (word, labels[k] if k < len(labels) else n), "song", nav[name], song_colour(n))
             return cycle_view(mine.get(name))
-        if name in TOP and name in mine:   # (a song's own use of a top switch, e.g. Drums' 4 and UP; the other songs reach those)
+        if name in TOP and name in mine:   # (a track's own use of a top switch, e.g. Drums' 4 and UP; the other tracks reach those)
             return cycle_view(mine[name])
         if name in TOP:
             i = TOP.index(name)
@@ -209,7 +209,7 @@ def spec(p, name):
         return cycle_view(mine.get(name))   # (each with its own light colour)
     return cycle_view(buttons.get(name))
 
-def current_set(buttons):   # the song's switches in its current mode ("modes": {program: [set, set]}; one mode by default)
+def current_set(buttons):   # the track's switches in its current mode ("modes": {program: [set, set]}; one mode by default)
     sets = buttons["bottom"]
     modes = buttons.get("modes", {}).get(program)
     if modes:
@@ -225,7 +225,7 @@ def cycle_view(s):   # an "undo" switch shows its next press: (Undo, colour) or,
     return s
 
 
-def song_colour(n):   # PC n's colour on a songs page (its "colours", in "programs" order)
+def song_colour(n):   # PC n's colour on a tracks page (its "colours", in "programs" order)
     buttons = config.PAGES[page][1]
     cols = buttons.get("colours", ())
     progs = buttons["programs"]
@@ -251,7 +251,7 @@ def show():
         names = config.PAGES[page][1].get("names", ())
         i = progs.index(program) if program in progs else -1
         title_text = (names[i] if 0 <= i < len(names) else "%d" % (i + 1)) if i >= 0 else "PC %d" % program
-        if mode.get(program, 0):   # (a song's second mode: "DRUMS 2")
+        if mode.get(program, 0):   # (a track's second mode: "DRUMS 2")
             title_text += " %d" % (mode[program] + 1)
         big = max(2, min(7, 240 // (6 * max(1, len(title_text)))))   # (as big as fits: GUITAR at 6x, 36 x 72 px letters)
     if screen:
@@ -283,7 +283,7 @@ def paint():
             k = 1.0
         elif s[1] == "toggle" and toggled(name, s):
             k = 1.0
-        elif s[1] == "pc" and is_songs(page) and s[2] == program:   # (the chosen song lit)
+        elif s[1] == "pc" and is_songs(page) and s[2] == program:   # (the chosen track lit)
             k = 1.0
         else:
             k = 0.12
@@ -303,14 +303,14 @@ def pressed(name):
     if not s:
         return
     kind, cc = s[1], s[2]
-    if kind != "undo" and undo_next_redo:   # (any other switch, a song change too: back to Undo)
+    if kind != "undo" and undo_next_redo:   # (any other switch, a track change too: back to Undo)
         undo_next_redo = False
         show()
     if kind == "undo":
         send_cc(cc, 127)   # (cycle_view gave Redo's CC after an Undo)
         undo_next_redo = not undo_next_redo
         show()
-    elif kind == "song":   # step to the next / previous song (cycling): its Program Change, its first mode
+    elif kind == "song":   # step to the next / previous track (cycling): its Program Change, its first mode
         buttons = config.PAGES[page][1]
         progs = buttons["programs"]
         program = progs[((progs.index(program) if program in progs else 0) + cc) % len(progs)]
@@ -323,11 +323,11 @@ def pressed(name):
         send_mmc_start()
     elif kind == "pc":
         send_pc(cc)
-        if is_songs(page) and name in TOP:   # the bottom row changes with the song
+        if is_songs(page) and name in TOP:   # the bottom row changes with the track
             buttons = config.PAGES[page][1]
-            if cc == program and mode_count(buttons, cc) > 1:   # the song you're on again: its next mode
+            if cc == program and mode_count(buttons, cc) > 1:   # the track you're on again: its next mode
                 mode[cc] = (mode.get(cc, 0) + 1) % mode_count(buttons, cc)
-            else:                                               # another song: in its first mode
+            else:                                               # another track: in its first mode
                 program = cc
                 mode[cc] = 0
             show()

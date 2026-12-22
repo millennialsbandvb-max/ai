@@ -1,5 +1,5 @@
 # PC test of code.py: stand-ins for the board (switches, wheel, LEDs, USB / DIN MIDI); presses switches on every page
-# (songs page: MMC, notes, Program Change, Undo / Redo) and checks the MIDI sent on both outputs. Run: python3 -I midicaptain/pc_test.py
+# (tracks page: MMC, notes, Program Change, Undo / Redo) and checks the MIDI sent on both outputs. Run: python3 -I midicaptain/pc_test.py
 import sys, types
 import os
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,7 +42,7 @@ sys.modules["rotaryio"] = rotaryio
 script = []
 def tap(n): script.extend([("down", n), ("wait",), ("up", n), ("wait",)])
 def turn(k=1): script.extend([("turn", k), ("wait",)])
-# SONGS page: A / 4 = previous / next song. Drums (PC 0): Kick (note on / off), Rec (MMC), TC (CC 91), the MPC's Undo then Redo
+# TRACKS page: A / 4 = previous / next track. Drums (PC 0): Kick (note on / off), Rec (MMC), TC (CC 91), the MPC's Undo then Redo
 tap("1"); tap("B"); tap("D"); tap("C"); tap("C")
 tap("4")                                   # next: Bass (PC 1)
 tap("UP")                                  # Short 1 (CC 89)
@@ -50,13 +50,13 @@ tap("4")                                   # next: Guitar (PC 2)
 tap("1"); tap("UP"); tap("C"); tap("D"); tap("DOWN")   # FX1 on (CC 81), FX4 on (CC 84), Undo, Redo, Clear (110 / 111 / 112)
 tap("4"); tap("4")                         # Keys (PC 3), Voice (PC 4)
 tap("1"); tap("1"); tap("UP")              # Insert 1 off (CC 16 = 0), on again (127), Insert 4 off (CC 19 = 0)
-tap("4"); tap("4")                         # Song 6 (PC 5), then round to Drums (PC 0)
-tap("A")                                   # previous: Song 6 (PC 5)
+tap("4"); tap("4")                         # Track 6 (PC 5), then round to Drums (PC 0)
+tap("A")                                   # previous: Track 6 (PC 5)
 turn(); tap("4")                           # MPC page: Tap Tempo (CC 117)
 turn(); tap("1")                           # LOOPER: Cycle (CC 106)
 turn(); tap("4")                           # RIG: Bank step (CC 20 = 0)
 turn(); tap("C")                           # FX + MPC: shortcut 3 (CC 91)
-tap("WHEEL"); tap("4")                     # the wheel's push: back to SONGS (on Song 6); next = Drums (PC 0)
+tap("WHEEL"); tap("4")                     # the wheel's push: back to TRACKS (on Track 6); next = Drums (PC 0)
 class Done(BaseException): pass            # (code.py's loop catches Exception)
 def sleep(dt):
     clock[0] += 0.05
@@ -81,9 +81,9 @@ want = ["90 25 7f", "90 25 00",                                              # K
         "c0 02", "b0 51 7f", "b0 54 7f", "b0 6e 7f", "b0 6f 7f", "b0 70 7f",   # Guitar, FX1, FX4, Undo, Redo, Clear
         "c0 03", "c0 04",                                                      # Keys, Voice
         "b0 10 00", "b0 10 7f", "b0 13 00",                                    # Insert 1 off, on, Insert 4 off
-        "c0 05", "c0 00", "c0 05",                                             # Song 6, round to Drums, back to Song 6
+        "c0 05", "c0 00", "c0 05",                                             # Track 6, round to Drums, back to Track 6
         "b0 75 7f", "b0 6a 7f", "b0 14 00", "b0 5b 7f",                             # Tap, Cycle, Bank 0, Short 3
-        "c0 00"]                                                                    # back on SONGS: Drums
+        "c0 00"]                                                                    # back on TRACKS: Drums
 print("usb:", usb)
 if usb != want: print("want:", want)
 ok = usb == want and din == want

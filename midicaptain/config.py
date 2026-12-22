@@ -25,8 +25,8 @@ NOTE_CHANNEL = 1     # the channel the "note" switches play on (the drum plugin'
 CHANNEL = 1          # MIDI channel 1-16: set 0dd Rig's MIDI Ch to the same (the looper follows 0dd Rig)
 BRIGHT = 0.25        # LED brightness 0..1
 START_PAGE = 0
-BG_LEVEL = 0.6       # a song's screen background: its colour at this brightness
-ALT_BG_LEVEL = 0.35  # a song's second page (DRUMS 2 ...): darker, to tell it's swapped
+BG_LEVEL = 0.6       # a track's screen background: its colour at this brightness
+ALT_BG_LEVEL = 0.35  # a track's second page (DRUMS 2 ...): darker, to tell it's swapped
 ALT_PALE = 0.15      # ... and its switch lights mixed this much toward white (0 = same as the first page)
 
 RED, GREEN, BLUE, AMBER, WHITE, CYAN, PURPLE = 0xFF0000, 0x00FF00, 0x0040FF, 0xFF8000, 0xFFFFFF, 0x00FFFF, 0xA000FF
@@ -34,19 +34,19 @@ PINK = 0xFF2080
 YELLOW, ORANGE, BROWN, DARK_BLUE = 0xFFC000, 0xFF5000, 0x702008, 0x0000A0   # (as the LEDs show them)
 
 PAGES = [
-    ("SONGS", {    # one page a song: A / 4 step through the songs (PC 0-5, cycling; the Jamstik does Play / Start / Stop);
-                   # the other 8 switches are the song's own
+    ("TRACKS", {    # one page a track: A / 4 step through the tracks (PC 0-5, cycling; the Jamstik does Play / Start / Stop);
+                   # the other 8 switches are the track's own
         "programs": [0, 1, 2, 3, 4, 5],
-        "names": ["DRUMS", "BASS", "GUITAR", "KEYS", "VOICE", "SONG 6"],   # shown big on the screen
-        "labels": ["Drum", "Bass", "Gtr", "Keys", "Vox", "Six"],           # on the Prev / Next switches (4 letters fit)
-        "colours": [PURPLE, CYAN, GREEN, AMBER, PINK, BLUE],   # each song's colour (the screen's background; Prev / Next light
-                                                               # in the colour of the song they go to)
-        "nav": {"A": -1, "4": 1},   # A = the previous song, 4 = the next
+        "names": ["DRUMS", "BASS", "GUITAR", "KEYS", "VOICE", "TRACK 6"],   # shown big on the screen
+        "labels": ["Drum", "Bass", "Gtr", "Keys", "Vox", "Trk6"],           # on the Prev / Next switches (4 letters fit)
+        "colours": [PURPLE, CYAN, GREEN, AMBER, PINK, BLUE],   # each track's colour (the screen's background; Prev / Next light
+                                                               # in the colour of the track they go to)
+        "nav": {"A": -1, "4": 1},   # A = the previous track, 4 = the next
         "bottom": {
-            # Undo on every song but Guitar = the MPC's own UNDO / REDO, pressed by the firmware on CC 115 / 116 (no
+            # Undo on every track but Guitar = the MPC's own UNDO / REDO, pressed by the firmware on CC 115 / 116 (no
             # recorded shortcut needed: learn UNDO and SHIFT on the remote page); one switch, cycling Undo (purple) / Redo (yellow).
             # Guitar's Undo / Redo / Clear are the looper's (CC 110-112).
-            "default": {   # every song not listed below: Rec (MMC) and the MPC's Undo / Redo
+            "default": {   # every track not listed below: Rec (MMC) and the MPC's Undo / Redo
                 "B": ("Rec", "mmc", 6, RED),
                 "C": ("Undo", "undo", 115, PURPLE, 116, YELLOW),
             },
@@ -116,7 +116,7 @@ PAGES = [
     ("RIG", {      # 0dd Rig (CC 20-26, 81-84 = FX 1-4 bypass)
         "1": ("Rig <", "press", 25, BLUE),
         "2": ("Rig >", "press", 24, BLUE),
-        "3": ("Rhythm", "toggle", 26, AMBER),     # 127 = this song's rhythm rig, 0 = its signature rig
+        "3": ("Rhythm", "toggle", 26, AMBER),     # 127 = this track's rhythm rig, 0 = its signature rig
         "4": ("Bank", "step", 20, PURPLE, 10),    # 0 Factory, 1 Live, 2-8 A-G, 9 Maskarade
         "A": ("FX1 Off", "toggle", 81, RED),
         "B": ("FX2 Off", "toggle", 82, RED),
