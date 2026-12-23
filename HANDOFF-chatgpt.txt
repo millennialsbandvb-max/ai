@@ -1,0 +1,164 @@
+THINKIN DAW - HANDOFF NOTES
+===========================
+(Written 2026-12-23 so another AI assistant or developer can carry on the work.)
+
+WHAT IT IS
+----------
+"thinkin" is a Logic Pro-style DAW (digital audio workstation) for Windows, written in
+C++17 with JUCE 8.0.4 and built with CMake. The goal is to look and work like Logic
+menu by menu, with three extras:
+  - a MainStage mode for live performance,
+  - multiple video tracks,
+  - DMX lighting tracks.
+
+Repository: https://github.com/millennialsbandvb-max/ai
+Branch:     claude/eager-bohr-uraleq (all work is on this branch)
+App code:   daw/   (about 14,600 lines of C++ in daw/Source; read daw/README.md first)
+Ready-built Windows exe (updated after every successful build):
+  https://github.com/millennialsbandvb-max/ai/raw/claude/eager-bohr-uraleq/download/thinkin.exe
+
+The rest of the repo (src/, firmware/, the zip files, other workflows) is older,
+unrelated plugin and firmware work. Leave it alone.
+
+
+BUILDING
+--------
+Windows (Visual Studio 2022, CMake 3.22+, Git):
+    cmake -S daw -B build -A x64
+    cmake --build build --config Release
+    build\ThinkinDAW_artefacts\Release\thinkin.exe
+
+Linux works too. It needs the usual JUCE dependencies: ALSA, X11, freetype and webkit.
+To use a local JUCE instead of downloading it, set -DTHINKIN_JUCE_DIR=/path/to/JUCE.
+After adding a new .cpp file, add it to daw/CMakeLists.txt and run cmake again.
+
+Tests: the build also makes ThinkinTests (Tests/TestMain.cpp). All 264 checks pass
+on Linux. The video tests need ffmpeg and are skipped without it; on CI 248 checks run.
+
+CI: .github/workflows/build-thinkin.yml builds Windows x64 and Linux on every push that
+changes daw/. The Windows exe is in the run's artifact "thinkin-Windows-x64" (a zip
+inside a zip). DO NOT EDIT THE WORKFLOW FILES: an earlier change broke CI with
+"startup_failure".
+
+Release routine after each successful CI run:
+  1. Download the artifact and unzip it twice to get thinkin.exe.
+  2. Copy it to download/thinkin.exe, commit and push.
+  3. Download the raw link above and check that its sha256 matches.
+
+Headless test switches in the app (Source/Main.cpp), used with xvfb-run on Linux:
+    --screenshot file.png
+        Also saves the other open windows as file-2.png, file-3.png and so on.
+    --view arrange|mixer|pianoroll|dmx|mainstage|layout|perform
+    --exercise
+        Runs every menu command.
+    --check-keys
+    --import <file>
+    --routes
+
+
+SOURCE MAP (daw/Source)
+-----------------------
+Main.cpp
+    App start-up, the main window, command-line test switches, and the crash log handler.
+
+Model/Project.h/.cpp
+    The whole document: tracks, regions, notes, markers, tempo, undo.
+    MainStage data: Concert, PatchSet, Patch, ScreenControl, ControlTarget, patchStrips.
+    DMX data: Track::dmxGroups (map of note -> DmxGroup); DMX regions carry notes.
+    Warning: addPatch can reallocate the patch vector, so don't hold Patch& references
+    across it (this caused a crash before).
+
+Engine/AudioEngine.*
+    Real-time engine. The audio thread try-locks callbackLock on a snapshot of the
+    project. Live MIDI arrives through liveMidiBuffer.
+    Perform (MainStage) routing is in routePerformMidi: key ranges, transpose, held
+    notes per strip, and controlFifo (CC and program change to the UI).
+    DMX thru: setDmxThru, dmxNoteFifo, takeDmxNotes.
+    getSmoothPositionBeats() extrapolates the playhead for smooth video.
+
+Engine/PluginHost, SynthProcessor, SecondDevice, AudioFileCache
+    Plug-in hosting (VST3), the built-in synth, a second audio device, audio file caching.
+
+Dmx/DmxOutput.*, SerialPort.*
+    Enttec DMX USB Pro output on its own thread. render() merges the groups of the
+    sounding notes, scaled by velocity, with the highest value winning (HTP).
+    setPreview() lights a group while its key is held in the editor.
+
+Video/VideoDecoder.*
+    Windows: Media Foundation (IMFSourceReader, RGB32). Elsewhere: an ffmpeg pipe.
+
+Video/VideoEngine.*
+    One TrackPlayer thread per video track. It decodes the next frame ahead of time
+    and counts frames with a serial number. The picture is black before or after a
+    movie and where there is no region. A ThumbnailMaker thread makes the region
+    thumbnails.
+
+UI/VideoWindows.*
+    One "Movie: <track>" window per video track, plus full-screen output per display.
+    They redraw on VBlankAttachment when the frame serial changes.
+
+UI/MainComponent.*
+    Main window layout, Logic's menu bar (thinkin, File, Edit, Track, Navigate,
+    Record, Mix, View, Window, Help), commands, key commands, and the demo project.
+UI/CommandIDs.h
+    All the command IDs.
+UI/TracksArea.*, Inspector.*, ControlBar.*, Mixer.*, ChannelStrip.*, PianoRoll.*
+    The Logic-style screens. PianoRoll also has a DMX mode, where each key is a
+    fader group.
+UI/DmxEditor.*
+    The DMX editor, with a Piano Roll tab and a Lanes tab, and a group panel
+    (Store, Add, Load to Faders, Clear).
+UI/PerformView.*
+    MainStage, with Layout, Edit and Perform modes, a patch list, a layer editor
+    (splits and layers), screen controls and MIDI learn. Toggle it with Ctrl+Alt+M.
+UI/Theme.h, LookAndFeel.h
+    Logic's dark look.
+
+IO/
+    Project save and load (ProjectFile), MIDI files, stems export and import, AAF
+    import, and import from a Logic package. Logic's .logicx format is private, so
+    projects move to and from Logic through audio, MIDI and AAF exports.
+
+
+FEATURES DONE
+-------------
+- Logic-style arrange, mixer, piano roll, inspector, control bar and LCD, with
+  Logic's key commands (Ctrl in place of Cmd) and Logic's menus.
+- MainStage mode: concerts, sets, patches, splits and layers, screen controls,
+  hardware MIDI learn, and patch actions (tempo, marker, start/stop, program change).
+- DMX tracks: Enttec USB Pro output, and a piano roll where each note triggers a
+  group of faders. Live MIDI thru for the selected DMX track.
+- Video tracks: any number of them, each with its own movie window, plus full-screen
+  output per display. Smooth playback, black where there is no picture, thumbnails.
+- The "+" button (New Tracks) also adds video and DMX tracks.
+
+
+LATEST CHANGE AND OPEN ISSUES
+-----------------------------
+1. Video crash on Windows ("crashed super hard with the videos").
+   Likely cause, now fixed (commit a660150): decoded frames were Direct2D images,
+   created and written on the decoder threads while the UI thread drew them. Frames
+   and thumbnails now use juce::SoftwareImageType.
+   The user has NOT yet confirmed the fix works.
+   If it still crashes, thinkin writes Documents\thinkin\Crash Log.txt with the thread
+   name and a stack trace. Ask the user for that file, plus:
+     - the video format and resolution,
+     - how many video tracks they had,
+     - what they were doing when it crashed.
+   Note: the Media Foundation code only ever runs on real Windows PCs. CI never
+   exercises it.
+
+2. Keep matching Logic's windows and menus one by one (ongoing).
+
+3. The user started a request, "can you make it so that i can.", that was cut off.
+   Ask them what they meant.
+
+
+WORKING RULES THE USER EXPECTS
+------------------------------
+- Push to the branch claude/eager-bohr-uraleq. Don't open pull requests unless asked.
+- After each successful CI build, update download/thinkin.exe and check its sha256.
+- Never edit the .github/workflows files.
+- Keep daw/README.md up to date when features change.
+- Don't keep raw pointers or references into vectors across calls that can add to
+  them. Code on the real-time audio thread must not lock or allocate memory.
